@@ -466,6 +466,59 @@ describe("products", () => {
     expect((await auditRows("Product")).map((row) => row.action)).toEqual(["create"]);
   });
 
+  describe("a variant with stock history", () => {
+    async function withHistory() {
+      const black = await createColour();
+      const product = await created({ variants: [variantInput({ size: "M", colourId: black.id, sku: "CAP-M" })] });
+      const id: string = product.variants[0].id;
+      await addMovement(id);
+      const save = (overrides: Parameters<typeof variantInput>[0], title = "Namaz Guide") =>
+        admin
+          .patch(`${PRODUCTS}/${product.id}`)
+          .send(input({ title, variants: [variantInput({ id, size: "M", colourId: black.id, ...overrides })] }));
+      return { product, save };
+    }
+
+    it.each([
+      ["size", async () => ({ size: "L" })],
+      ["size to none", async () => ({ size: null })],
+      ["colour", async () => ({ colourId: (await createColour("White", "#ffffff")).id })],
+      ["colour to none", async () => ({ colourId: null })],
+    ])("cannot change its %s, and nothing is saved", async (_what, change) => {
+      const { product, save } = await withHistory();
+      const row = await prisma.variant.findFirstOrThrow();
+
+      const res = await save({ ...(await change()), pricePaise: 1 }, "Changed");
+      expect(res.status, res.text).toBe(409);
+      expect(res.body.error.code).toBe("IN_USE");
+      expect(res.body.error.message).toMatch(/deactivate it and add a new variant/i);
+      expect(await prisma.variant.findFirstOrThrow()).toEqual(row);
+      expect((await admin.get(`${PRODUCTS}/${product.id}`)).body).toEqual(product);
+      expect((await auditRows("Product")).map((entry) => entry.action)).toEqual(["create"]);
+    });
+
+    it("saves with the same size and colour resubmitted", async () => {
+      const { save } = await withHistory();
+      const res = await save({ size: " M " }, "Changed");
+      expect(res.status, res.text).toBe(200);
+      expect(res.body.title).toBe("Changed");
+      expect(res.body.variants[0]).toMatchObject({ size: "M", sku: "CAP-M" });
+    });
+
+    it("can still change its price, SKU and active flag", async () => {
+      const { save } = await withHistory();
+      const res = await save({ pricePaise: 500, salePricePaise: 400, sku: "CAP-NEW", active: false });
+      expect(res.status, res.text).toBe(200);
+      expect(res.body.variants[0]).toMatchObject({
+        size: "M",
+        pricePaise: 500,
+        salePricePaise: 400,
+        sku: "CAP-NEW",
+        active: false,
+      });
+    });
+  });
+
   it("refuses to delete a product that has stock history", async () => {
     const product = await created();
     await addMovement(product.variants[0].id);

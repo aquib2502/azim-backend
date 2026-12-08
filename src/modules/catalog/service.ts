@@ -296,12 +296,24 @@ async function writeVariants(
   }
 
   const before = new Map(existing.map((variant) => [variant.id, variant]));
+  const relabelled: string[] = [];
   // Unique indexes are checked row by row, so variants that trade sizes, colours or SKUs step aside first.
   for (const { id, size, colourId, sku } of variants) {
     const old = id === undefined ? undefined : before.get(id);
-    if (old && (old.size !== size || old.colourId !== colourId || (sku !== undefined && old.sku !== sku))) {
+    if (!old) continue;
+    const relabel = old.size !== size || old.colourId !== colourId;
+    if (relabel) relabelled.push(old.id);
+    if (relabel || (sku !== undefined && old.sku !== sku)) {
       await tx.variant.update({ where: { id }, data: { size: `~${old.id}`, sku: `~${old.id}` } });
     }
+  }
+  // The ledger names a variant by its size and colour. Checked after the updates above have locked
+  // the rows, so no movement can be added in between.
+  if (relabelled.length && (await tx.stockMovement.count({ where: { variantId: { in: relabelled } } }))) {
+    throw new AppError(
+      "IN_USE",
+      "A variant with stock history cannot change its size or colour. Deactivate it and add a new variant",
+    );
   }
 
   const start = Date.now();
