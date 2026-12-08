@@ -6,7 +6,7 @@ import { id, text } from "../../lib/strings.js";
 /** The largest value of a PostgreSQL integer column. */
 export const MAX_INT = 2_147_483_647;
 
-const required = (max: number) => text.trim().min(1, "Required").max(max);
+export const required = (max: number) => text.trim().min(1, "Required").max(max);
 const slug = text.max(100).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lower-case letters, digits and single hyphens");
 const description = text.max(20_000);
 const imageDisplay = z.enum(ImageDisplay);
@@ -53,12 +53,11 @@ export const updateCategorySchema = z.object(categoryFields).partial();
 
 export const orderSchema = z.object({ ids: z.array(id).max(1000) });
 
-const colourFields = {
-  name: required(100),
-  hex: text
-    .regex(/^#[0-9a-fA-F]{6}$/, "Use a colour like #1a2b3c")
-    .transform((value) => value.toLowerCase()),
-};
+export const hexColour = text
+  .regex(/^#[0-9a-fA-F]{6}$/, "Use a colour like #1a2b3c")
+  .transform((value) => value.toLowerCase());
+
+const colourFields = { name: required(100), hex: hexColour };
 
 export const createColourSchema = z.object(colourFields);
 export const updateColourSchema = z.object(colourFields).partial();

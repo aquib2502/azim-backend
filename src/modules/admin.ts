@@ -3,8 +3,10 @@ import { requireAdmin } from "../middleware/auth.js";
 import { requireCsrf } from "../middleware/csrf.js";
 import { loginRoutes, sessionRoutes } from "./auth/routes.js";
 import { categoryRoutes, colourRoutes, productRoutes } from "./catalog/routes.js";
+import { pageRoutes, sectionRoutes } from "./cms/routes.js";
 import { inventoryRoutes, ledgerRoutes, trackingRoutes } from "./inventory/routes.js";
 import { mediaRoutes } from "./media/routes.js";
+import { settingsRoutes } from "./settings/routes.js";
 import { userRoutes } from "./users/routes.js";
 
 /** Everything under /api/v1/admin. Add new routes below the guard, never above it. */
@@ -26,5 +28,8 @@ export function adminRoutes(): Router {
   router.use("/inventory", inventoryRoutes);
   router.use("/ledger", ledgerRoutes);
   router.use("/media", mediaRoutes);
+  router.use("/sections", sectionRoutes);
+  router.use("/pages", pageRoutes);
+  router.use("/settings", settingsRoutes);
   return router;
 }

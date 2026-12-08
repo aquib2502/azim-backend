@@ -47,7 +47,8 @@ describe("admin:create", () => {
     expect(await prisma.adminUser.count()).toBe(0);
   });
 
-  it("says when the account already exists", async () => {
+  // Two runs of the script, which together can pass the default 5 seconds.
+  it("says when the account already exists", { timeout: 30_000 }, async () => {
     const input = `${PASSWORD}\n${PASSWORD}\n`;
     createAdminScript(["owner@example.com"], input);
     const { status, output } = createAdminScript(["owner@example.com"], input);
