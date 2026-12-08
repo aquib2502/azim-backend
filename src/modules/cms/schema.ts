@@ -7,10 +7,14 @@ const body = text.max(2000);
 const fit = z.enum(["cover", "contain"]);
 
 // Only these schemes: a javascript: or data: link in the CMS would run in the visitor's browser.
+// A "/" link stays on the store: browsers read "//host" as another host, read "\" as "/" and drop
+// tabs and line breaks, so none of those may appear.
 const href = text
   .trim()
   .max(500)
-  .regex(/^(\/|#|https:\/\/|tel:|mailto:)/, 'Start with "/", "#", "https://", "tel:" or "mailto:"');
+  .regex(/^(\/(?!\/)|#|https:\/\/|tel:|mailto:)/, 'Start with "/", "#", "https://", "tel:" or "mailto:"')
+  // eslint-disable-next-line no-control-regex
+  .refine((value) => !/[\u0000-\u001f\u007f\\]/.test(value), "Must not contain backslashes or control characters");
 const link = z.object({ label: required(100), href });
 
 const hero = z.object({

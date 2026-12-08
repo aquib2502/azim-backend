@@ -190,6 +190,7 @@ describe("admin sections", () => {
   });
 
   it.each([
+    "/",
     "/products?category=books",
     "#categories",
     "https://wa.me/917021087387",
@@ -199,13 +200,28 @@ describe("admin sections", () => {
     await made(banner([], link(href)));
   });
 
-  it.each(["javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,x", "http://example.com", "products", ""])(
-    "refuses the link %j",
-    async (href) => {
-      expectInvalid(await post(banner([], link(href))), "content.button.href");
-      expectInvalid(await post(hero([], { secondary: link(href) })), "content.secondary.href");
-    },
-  );
+  it.each([
+    "javascript:alert(1)",
+    " JavaScript:alert(1)",
+    "data:text/html,x",
+    "http://example.com",
+    "products",
+    "",
+    // A browser reads each of these as a link to another host.
+    "//evil.example",
+    " //evil.example",
+    "/\\evil.example",
+    "/\t/evil.example",
+    "/\n/evil.example",
+    "/\r/evil.example",
+    // No backslash or control character anywhere.
+    "/products\\x",
+    "https://example.com/a\tb",
+    "/a\u007fb",
+  ])("refuses the link %j", async (href) => {
+    expectInvalid(await post(banner([], link(href))), "content.button.href");
+    expectInvalid(await post(hero([], { secondary: link(href) })), "content.secondary.href");
+  });
 
   it("changes content and the active flag separately", async () => {
     const product = await makeProduct();
