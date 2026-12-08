@@ -6,10 +6,25 @@ const optional = (max: number) => text.trim().max(max);
 
 /**
  * The shop is in India: ten digits are a number without its country code, and so is an eleven-digit
- * number that starts with the trunk 0.
+ * number that starts with the trunk 0. A number dialled with 00 in front already has its code.
  */
-function withCountryCode(digits: string): string {
-  if (digits.length === 10) return `91${digits}`;
+function toInternational(typed: string, ctx: z.RefinementCtx): string {
+  const dialled = typed.replace(/\D/g, "");
+  const complete = dialled.startsWith("00");
+  const digits = complete ? dialled.slice(2) : dialled;
+
+  const refuse = (message: string) => {
+    ctx.addIssue({ code: "custom", message });
+    return z.NEVER;
+  };
+  if (digits.length < 10) return refuse("Needs at least 10 digits");
+  // 15 is the longest an international number can be.
+  if (digits.length > 15) return refuse("Has too many digits");
+  if (complete) return digits;
+
+  if (digits.length === 10) {
+    return digits.startsWith("0") ? refuse("A 10-digit number cannot start with 0") : `91${digits}`;
+  }
   if (digits.length === 11 && digits.startsWith("0")) return `91${digits.slice(1)}`;
   return digits;
 }
@@ -18,10 +33,7 @@ function withCountryCode(digits: string): string {
 const whatsappNumber = text
   .max(40)
   .regex(/^[\d\s+().-]*$/, "Use digits only, with the country code")
-  .transform((value) => value.replace(/\D/g, ""))
-  // 15 is the longest an international number can be.
-  .pipe(z.string().min(10, "Needs at least 10 digits").max(15, "Has too many digits"))
-  .transform(withCountryCode);
+  .transform(toInternational);
 
 /** Settings of the API contract. An update replaces them all. */
 export const settingsSchema = z.object({

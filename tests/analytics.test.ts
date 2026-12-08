@@ -258,6 +258,16 @@ describe("analytics", () => {
     ]);
   });
 
+  it("keeps a product's variants in their own order where stock is equal", async () => {
+    const { variantIds } = await stocked({}, [{ onHand: 2 }, { onHand: 2 }]);
+    await prisma.variant.update({ where: { id: variantIds[0]! }, data: { order: 1 } });
+    await prisma.variant.update({ where: { id: variantIds[1]! }, data: { order: 0 } });
+
+    const { notMoved } = await getAnalytics("2026-03-10", "2026-03-10");
+
+    expect(notMoved.map((row) => row.variantId)).toEqual([variantIds[1], variantIds[0]]);
+  });
+
   it("caps notMoved at twenty, most stock first", async () => {
     await stocked(
       {},

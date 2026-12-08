@@ -37,6 +37,17 @@ describe("error handler", () => {
     expect(res.body.error.code).toBe("CONFLICT");
   });
 
+  it("tells caches to keep no error", async () => {
+    const app = appWith((_req, res, next) => {
+      res.set("Cache-Control", "public, max-age=31536000, immutable");
+      next(new AppError("NOT_FOUND", "Gone"));
+    });
+
+    const res = await request(app).post("/t/1");
+
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
   it("hides the internals of unknown errors", async () => {
     const res = await request(throwing(new Error("password is hunter2"))).post("/t/1");
     expect(res.status).toBe(500);

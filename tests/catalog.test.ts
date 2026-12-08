@@ -1,7 +1,12 @@
+import { randomUUID } from "node:crypto";
+import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { createApp } from "../src/app.js";
 import { prisma } from "../src/lib/prisma.js";
-import { recomputeMinPrice } from "../src/modules/catalog/service.js";
+import { recomputeMinPrice, setProductActive, updateProduct } from "../src/modules/catalog/service.js";
+import { setTracking, updateVariant } from "../src/modules/inventory/service.js";
 import { adminAgent, createCategory, makeProduct, productInput, resetDb, variantInput } from "./helpers.js";
+import { overlap } from "./locks.js";
 
 const CATEGORIES = "/api/v1/admin/categories";
 const COLOURS = "/api/v1/admin/colours";
@@ -38,6 +43,12 @@ const addMovement = (variantId: string) =>
   prisma.stockMovement.create({
     data: { variantId, reason: "opening", quantity: 3, balanceAfter: 3, userId: admin.userId, requestId: variantId },
   });
+
+const read = async (id: string) => (await admin.get(`${PRODUCTS}/${id}`)).body;
+
+/** A full save made from the current copy of the product. */
+const save = async (id: string, body: object) =>
+  admin.patch(`${PRODUCTS}/${id}`).send({ version: (await read(id)).version, ...body });
 
 const minPrice = async (id: string) => (await prisma.product.findUniqueOrThrow({ where: { id } })).minPricePaise;
 
@@ -272,6 +283,7 @@ describe("products", () => {
       active: true,
       featured: false,
       trackStock: false,
+      version: 1,
       tags: ["salah"],
       needs: ["books"],
       audiences: ["child"],
@@ -296,6 +308,7 @@ describe("products", () => {
           lowStockThreshold: null,
           stockOnHand: 0,
           active: true,
+          hasHistory: false,
         },
         expect.objectContaining({ size: "M", colour: null, sku: "MY-SKU" }),
       ],
@@ -316,17 +329,16 @@ describe("products", () => {
 
   it("keeps the slug on rename, and changes it only when asked", async () => {
     const product = await created();
-    const url = `${PRODUCTS}/${product.id}`;
-    const renamed = await admin.patch(url).send(input({ title: "Other", variants: [] }));
+    const renamed = await save(product.id, input({ title: "Other", variants: [] }));
     expect(renamed.status).toBe(400);
 
-    const kept = await admin.patch(url).send(input({ title: "Other", variants: [variantInput()] }));
+    const kept = await save(product.id, input({ title: "Other", variants: [variantInput()] }));
     expect(kept.status, kept.text).toBe(200);
     expect(kept.body).toMatchObject({ title: "Other", slug: "namaz-guide" });
 
-    expect((await admin.patch(url).send(input({ slug: "salah" }))).body.slug).toBe("salah");
+    expect((await save(product.id, input({ slug: "salah" }))).body.slug).toBe("salah");
     await created();
-    const taken = await admin.patch(url).send(input({ slug: "namaz-guide" }));
+    const taken = await save(product.id, input({ slug: "namaz-guide" }));
     expect(taken.status).toBe(409);
     expect(taken.body.error.code).toBe("CONFLICT");
   });
@@ -342,11 +354,10 @@ describe("products", () => {
     });
     expect(await minPrice(product.id)).toBe(8000);
 
-    const url = `${PRODUCTS}/${product.id}`;
-    await admin.patch(url).send(input({ variants: [variantInput({ id: product.variants[0].id, size: "S" })] }));
+    await save(product.id, input({ variants: [variantInput({ id: product.variants[0].id, size: "S" })] }));
     expect(await minPrice(product.id)).toBe(10000);
 
-    await admin.patch(url).send(input({ variants: [variantInput({ pricePaise: null })] }));
+    await save(product.id, input({ variants: [variantInput({ pricePaise: null })] }));
     expect(await minPrice(product.id)).toBeNull();
   });
 
@@ -368,7 +379,8 @@ describe("products", () => {
   it("updates variants in place, adds new ones and removes the missing", async () => {
     const product = await created({ variants: [variantInput({ size: "S" }), variantInput({ size: "M" })] });
     const [small, medium] = product.variants;
-    const res = await admin.patch(`${PRODUCTS}/${product.id}`).send(
+    const res = await save(
+      product.id,
       input({
         variants: [variantInput({ id: small.id, size: "S", pricePaise: 500 }), variantInput({ size: "L" })],
       }),
@@ -388,8 +400,8 @@ describe("products", () => {
       variants: [variantInput({ size: "S", sku: "A" }), variantInput({ size: "M", sku: "B" })],
     });
     const [first, second] = product.variants;
-    const url = `${PRODUCTS}/${product.id}`;
-    const swapped = await admin.patch(url).send(
+    const swapped = await save(
+      product.id,
       input({
         variants: [
           variantInput({ id: first.id, size: "M", sku: "B" }),
@@ -403,22 +415,19 @@ describe("products", () => {
       ["S", "A"],
     ]);
 
-    const replaced = await admin.patch(url).send(input({ variants: [variantInput({ size: "M", sku: "B" })] }));
+    const replaced = await save(product.id, input({ variants: [variantInput({ size: "M", sku: "B" })] }));
     expect(replaced.status, replaced.text).toBe(200);
   });
 
   it("refuses a variant id of another product, or the same id twice", async () => {
     const mine = await created();
     const other = await created();
-    const url = `${PRODUCTS}/${mine.id}`;
-    const foreign = await admin.patch(url).send(input({ variants: [variantInput({ id: other.variants[0].id })] }));
+    const foreign = await save(mine.id, input({ variants: [variantInput({ id: other.variants[0].id })] }));
     expect(foreign.status).toBe(400);
     expect(Object.keys(foreign.body.error.fields)).toEqual(["variants.0.id"]);
 
     const id = mine.variants[0].id;
-    const twice = await admin
-      .patch(url)
-      .send(input({ variants: [variantInput({ id }), variantInput({ id, size: "M" })] }));
+    const twice = await save(mine.id, input({ variants: [variantInput({ id }), variantInput({ id, size: "M" })] }));
     expect(twice.status).toBe(400);
     expect(Object.keys(twice.body.error.fields)).toEqual(["variants.1.id"]);
   });
@@ -429,9 +438,7 @@ describe("products", () => {
     const image = (mediaId: string, order: number) => ({ mediaId, colourId: null, display: "cover" as const, order });
     const product = await created({ images: [image(one.id, 0)] });
 
-    const res = await admin.patch(`${PRODUCTS}/${product.id}`).send(
-      input({ images: [image(one.id, 1), image(two.id, 0)] }),
-    );
+    const res = await save(product.id, input({ images: [image(one.id, 1), image(two.id, 0)] }));
     expect(res.body.images.map((row: { media: { id: string } }) => row.media.id)).toEqual([two.id, one.id]);
     expect(await prisma.productImage.count()).toBe(2);
   });
@@ -442,7 +449,7 @@ describe("products", () => {
     await prisma.variant.update({ where: { id }, data: { stockOnHand: 7 } });
 
     const body = { ...input(), trackStock: true, variants: [{ ...variantInput({ id }), stockOnHand: 99 }] };
-    const res = await admin.patch(`${PRODUCTS}/${product.id}`).send(body);
+    const res = await save(product.id, body);
     expect(res.status, res.text).toBe(200);
     expect(res.body.trackStock).toBe(false);
     expect(res.body.variants[0].stockOnHand).toBe(7);
@@ -456,12 +463,13 @@ describe("products", () => {
     const [small, medium] = product.variants;
     await addMovement(medium.id);
 
-    const res = await admin
-      .patch(`${PRODUCTS}/${product.id}`)
-      .send(input({ title: "Changed", variants: [variantInput({ id: small.id, size: "S" })] }));
+    const res = await save(
+      product.id,
+      input({ title: "Changed", variants: [variantInput({ id: small.id, size: "S" })] }),
+    );
     expect(res.status, res.text).toBe(409);
     expect(res.body.error.code).toBe("IN_USE");
-    expect((await admin.get(`${PRODUCTS}/${product.id}`)).body).toEqual(product);
+    expect(await read(product.id)).toEqual(withHistoryOn(product, medium.id));
     expect(await prisma.stockMovement.count()).toBe(1);
     expect((await auditRows("Product")).map((row) => row.action)).toEqual(["create"]);
   });
@@ -472,11 +480,12 @@ describe("products", () => {
       const product = await created({ variants: [variantInput({ size: "M", colourId: black.id, sku: "CAP-M" })] });
       const id: string = product.variants[0].id;
       await addMovement(id);
-      const save = (overrides: Parameters<typeof variantInput>[0], title = "Namaz Guide") =>
-        admin
-          .patch(`${PRODUCTS}/${product.id}`)
-          .send(input({ title, variants: [variantInput({ id, size: "M", colourId: black.id, ...overrides })] }));
-      return { product, save };
+      const edit = (overrides: Parameters<typeof variantInput>[0], title = "Namaz Guide") =>
+        save(
+          product.id,
+          input({ title, variants: [variantInput({ id, size: "M", colourId: black.id, ...overrides })] }),
+        );
+      return { product: withHistoryOn(product, id), edit };
     }
 
     it.each([
@@ -485,10 +494,10 @@ describe("products", () => {
       ["colour", async () => ({ colourId: (await createColour("White", "#ffffff")).id })],
       ["colour to none", async () => ({ colourId: null })],
     ])("cannot change its %s, and nothing is saved", async (_what, change) => {
-      const { product, save } = await withHistory();
+      const { product, edit } = await withHistory();
       const row = await prisma.variant.findFirstOrThrow();
 
-      const res = await save({ ...(await change()), pricePaise: 1 }, "Changed");
+      const res = await edit({ ...(await change()), pricePaise: 1 }, "Changed");
       expect(res.status, res.text).toBe(409);
       expect(res.body.error.code).toBe("IN_USE");
       expect(res.body.error.message).toMatch(/deactivate it and add a new variant/i);
@@ -498,16 +507,16 @@ describe("products", () => {
     });
 
     it("saves with the same size and colour resubmitted", async () => {
-      const { save } = await withHistory();
-      const res = await save({ size: " M " }, "Changed");
+      const { edit } = await withHistory();
+      const res = await edit({ size: " M " }, "Changed");
       expect(res.status, res.text).toBe(200);
       expect(res.body.title).toBe("Changed");
       expect(res.body.variants[0]).toMatchObject({ size: "M", sku: "CAP-M" });
     });
 
     it("can still change its price, SKU and active flag", async () => {
-      const { save } = await withHistory();
-      const res = await save({ pricePaise: 500, salePricePaise: 400, sku: "CAP-NEW", active: false });
+      const { edit } = await withHistory();
+      const res = await edit({ pricePaise: 500, salePricePaise: 400, sku: "CAP-NEW", active: false });
       expect(res.status, res.text).toBe(200);
       expect(res.body.variants[0]).toMatchObject({
         size: "M",
@@ -553,8 +562,296 @@ describe("products", () => {
 
   it("answers NOT_FOUND for an unknown id", async () => {
     expect((await admin.get(`${PRODUCTS}/nope`)).status).toBe(404);
-    expect((await admin.patch(`${PRODUCTS}/nope`).send(input())).status).toBe(404);
+    expect((await admin.patch(`${PRODUCTS}/nope`).send({ ...input(), version: 1 })).status).toBe(404);
     expect((await admin.delete(`${PRODUCTS}/nope`)).status).toBe(404);
+  });
+});
+
+/** The product as it reads once this variant has a stock movement. */
+function withHistoryOn<T extends { variants: { id: string }[] }>(product: T, variantId: string): T {
+  const variants = product.variants.map((v) => (v.id === variantId ? { ...v, hasHistory: true } : v));
+  return { ...product, variants };
+}
+
+const twoSizes = () =>
+  created({ variants: [variantInput({ size: "S", sku: "S-1" }), variantInput({ size: "M", sku: "M-1" })] });
+
+type Read = { id: string; version: number; variants: { id: string; size: string; sku: string }[] };
+
+/** The full save a form would send for a product it read earlier. */
+const formOf = (product: Read) => ({
+  ...input({ variants: product.variants.map(({ id, size, sku }) => variantInput({ id, size, sku })) }),
+  version: product.version,
+});
+
+const openingsOf = (product: Read, quantity: number) =>
+  product.variants.map(({ id }) => ({ variantId: id, quantity }));
+
+describe("product version", () => {
+  const send = (id: string, body: object) => admin.patch(`${PRODUCTS}/${id}`).send(body);
+  const versionOf = async (id: string) => (await read(id)).version;
+  const inventory = (variantId: string, body: object) => admin.patch(`/api/v1/admin/inventory/${variantId}`).send(body);
+  const tracking = (id: string, enabled: boolean, openings: object[] = []) =>
+    admin.put(`${PRODUCTS}/${id}/tracking`).send({ enabled, openings });
+
+  type Answer = { status: number; text: string; body: { error: { code: string; message: string } } };
+
+  async function expectStale(res: Answer) {
+    expect(res.status, res.text).toBe(409);
+    expect(res.body.error.code).toBe("CONFLICT");
+    expect(res.body.error.message).toMatch(/reload/i);
+  }
+
+  it("starts at 1, goes up with each full save and is listed", async () => {
+    const product = await twoSizes();
+    expect(product.version).toBe(1);
+
+    const first = await send(product.id, formOf(product));
+    expect(first.status, first.text).toBe(200);
+    expect(first.body.version).toBe(2);
+    expect((await send(product.id, formOf(first.body))).body.version).toBe(3);
+
+    expect(await versionOf(product.id)).toBe(3);
+    expect((await admin.get(PRODUCTS)).body.items[0].version).toBe(3);
+  });
+
+  it.each([undefined, null, 0, 1.5, "1", 2_147_483_648])("refuses a full save with version %j", async (version) => {
+    const product = await twoSizes();
+
+    const res = await send(product.id, { ...formOf(product), version });
+
+    expect(res.status, res.text).toBe(400);
+    expect(Object.keys(res.body.error.fields)).toEqual(["version"]);
+    expect(await read(product.id)).toEqual(product);
+  });
+
+  it("refuses a stale save, so it cannot undo what the inventory screen changed", async () => {
+    const product = await twoSizes();
+    const [small, medium] = product.variants;
+    expect((await inventory(small.id, { active: false })).status).toBe(200);
+    expect((await inventory(medium.id, { lowStockThreshold: 9 })).status).toBe(200);
+    const current = await read(product.id);
+    const audits = await auditRows("Product");
+
+    await expectStale(await send(product.id, { ...formOf(product), title: "Stale" }));
+
+    expect(await read(product.id)).toEqual(current);
+    expect(current.variants[0].active).toBe(false);
+    expect(current.variants[1].lowStockThreshold).toBe(9);
+    expect(await auditRows("Product")).toEqual(audits);
+  });
+
+  it("refuses a version from the future too", async () => {
+    const product = await twoSizes();
+    await expectStale(await send(product.id, { ...formOf(product), version: 2 }));
+  });
+
+  it("calls a save stale before judging variants that are gone by now", async () => {
+    const product = await twoSizes();
+    await send(product.id, { ...formOf(product), variants: [variantInput({ size: "L" })] });
+
+    await expectStale(await send(product.id, formOf(product)));
+  });
+
+  it("goes up when the inventory screen changes a variant's flag or threshold", async () => {
+    const product = await twoSizes();
+    const id = product.variants[0].id;
+
+    for (const [body, version] of [
+      [{ active: false }, 2],
+      // Already so: nothing changes, so a form that is open stays good.
+      [{ active: false }, 2],
+      [{ lowStockThreshold: 5 }, 3],
+      [{ lowStockThreshold: 5 }, 3],
+      [{ active: false, lowStockThreshold: null }, 4],
+      [{ active: true, lowStockThreshold: null }, 5],
+    ] as const) {
+      const res = await inventory(id, body);
+      expect(res.status, res.text).toBe(200);
+      expect(await versionOf(product.id), JSON.stringify(body)).toBe(version);
+    }
+  });
+
+  it("goes up when tracking is switched, but not for the state it is already in", async () => {
+    const product = await twoSizes();
+    const openings = openingsOf(product, 2);
+
+    expect((await tracking(product.id, false)).status).toBe(204);
+    expect(await versionOf(product.id)).toBe(1);
+    expect((await tracking(product.id, true)).status).toBe(400);
+    expect(await versionOf(product.id)).toBe(1);
+
+    expect((await tracking(product.id, true, openings)).status).toBe(204);
+    expect(await versionOf(product.id)).toBe(2);
+    await tracking(product.id, true, openings);
+    expect(await versionOf(product.id)).toBe(2);
+    await tracking(product.id, false);
+    expect(await versionOf(product.id)).toBe(3);
+  });
+
+  it("stays when only stock moves", async () => {
+    const product = await twoSizes();
+    await tracking(product.id, true, openingsOf(product, 0));
+
+    const res = await admin
+      .post(`/api/v1/admin/inventory/${product.variants[0].id}/stock`)
+      .send({ mode: "add", quantity: 4, reason: "received", requestId: randomUUID() });
+
+    expect(res.status, res.text).toBe(200);
+    expect(await versionOf(product.id)).toBe(2);
+  });
+
+  describe("under overlapping writes", () => {
+    const conflict = { status: "rejected", reason: { code: "CONFLICT" } };
+    const fulfilled = { status: "fulfilled" };
+
+    async function setup() {
+      const product = await twoSizes();
+      const stale = () => updateProduct(product.id, formOf(product), admin.userId);
+      return { product, variantId: product.variants[0].id as string, stale };
+    }
+
+    it("refuses a save that waited for an inventory edit", async () => {
+      const { variantId, stale } = await setup();
+      const [edit, late] = await overlap(() => updateVariant(variantId, { active: false }, admin.userId), stale);
+      expect(edit).toMatchObject(fulfilled);
+      expect(late).toMatchObject(conflict);
+      expect(await prisma.variant.findUniqueOrThrow({ where: { id: variantId } })).toMatchObject({ active: false });
+    });
+
+    it("refuses a save that waited for the active switch", async () => {
+      const { product, stale } = await setup();
+      const [toggle, late] = await overlap(() => setProductActive(product.id, false, admin.userId), stale);
+      expect(toggle).toMatchObject(fulfilled);
+      expect(late).toMatchObject(conflict);
+      expect(await read(product.id)).toMatchObject({ active: false, version: 2 });
+    });
+
+    it("refuses a save that waited for tracking to start", async () => {
+      const { product, stale } = await setup();
+      const [start, late] = await overlap(
+        () => setTracking(product.id, true, openingsOf(product, 1), admin.userId),
+        stale,
+      );
+      expect(start).toMatchObject(fulfilled);
+      expect(late).toMatchObject(conflict);
+    });
+
+    it("lets one of two saves from the same copy win", async () => {
+      const { product, stale } = await setup();
+      const [first, second] = await overlap(stale, stale);
+      expect(first).toMatchObject(fulfilled);
+      expect(second).toMatchObject(conflict);
+      expect((await read(product.id)).version).toBe(2);
+    });
+  });
+});
+
+describe("the active switch", () => {
+  const url = (id: string) => `${PRODUCTS}/${id}/active`;
+
+  it("changes only active, returns the Product and is audited", async () => {
+    const product = await twoSizes();
+
+    const off = await admin.patch(url(product.id)).send({ active: false, title: "ignored" });
+
+    expect(off.status, off.text).toBe(200);
+    expect(off.body).toEqual({ ...product, active: false, version: 2 });
+    expect(await read(product.id)).toEqual(off.body);
+
+    const on = await admin.patch(url(product.id)).send({ active: true });
+    expect(on.body).toEqual({ ...product, version: 3 });
+    expect(await auditRows("Product")).toEqual([
+      { userId: admin.userId, action: "create", entityId: product.id },
+      { userId: admin.userId, action: "deactivate", entityId: product.id },
+      { userId: admin.userId, action: "activate", entityId: product.id },
+    ]);
+  });
+
+  it("does nothing when the product is already so", async () => {
+    const product = await twoSizes();
+
+    const res = await admin.patch(url(product.id)).send({ active: true });
+
+    expect(res.status, res.text).toBe(200);
+    expect(res.body).toEqual(product);
+    expect((await auditRows("Product")).map((row) => row.action)).toEqual(["create"]);
+  });
+
+  it.each([{}, { active: "false" }, { active: 0 }, { active: null }])("refuses the body %j", async (body) => {
+    const product = await twoSizes();
+
+    const res = await admin.patch(url(product.id)).send(body);
+
+    expect(res.status, res.text).toBe(400);
+    expect(Object.keys(res.body.error.fields)).toEqual(["active"]);
+    expect(await read(product.id)).toEqual(product);
+  });
+
+  it("answers NOT_FOUND for an unknown product", async () => {
+    const res = await admin.patch(url("nope")).send({ active: false });
+    expect(res.status, res.text).toBe(404);
+    expect(res.body.error.message).toBe("Product not found");
+  });
+
+  it("needs a session and the CSRF token", async () => {
+    const product = await twoSizes();
+
+    const forged = await admin.patch(url(product.id)).set("x-csrf-token", "wrong").send({ active: false });
+    const stranger = await request(createApp()).patch(url(product.id)).send({ active: false });
+
+    expect(forged.status).toBe(403);
+    expect(stranger.status).toBe(401);
+    expect(await read(product.id)).toEqual(product);
+  });
+});
+
+describe("variant order", () => {
+  const sizes = (product: { variants: { size: string }[] }) => product.variants.map((variant) => variant.size);
+  const inventorySizes = async () =>
+    (await admin.get("/api/v1/admin/inventory")).body.items.map((row: { variantLabel: string }) => row.variantLabel);
+
+  it("follows the input's order on create and again on every save", async () => {
+    const product = await created({
+      variants: [variantInput({ size: "L" }), variantInput({ size: "S" }), variantInput({ size: "M" })],
+    });
+    expect(sizes(product)).toEqual(["L", "S", "M"]);
+    const [large, small, medium] = product.variants;
+    const kept = (variant: { id: string; size: string }) => variantInput({ id: variant.id, size: variant.size });
+
+    const res = await save(
+      product.id,
+      input({ variants: [kept(small), variantInput({ size: "XS" }), kept(medium), kept(large)] }),
+    );
+
+    expect(res.status, res.text).toBe(200);
+    const order = ["S", "XS", "M", "L"];
+    expect(sizes(res.body)).toEqual(order);
+    expect(sizes(await read(product.id))).toEqual(order);
+    expect(sizes((await admin.get(PRODUCTS)).body.items[0])).toEqual(order);
+    expect(await inventorySizes()).toEqual(order);
+  });
+});
+
+describe("hasHistory", () => {
+  it("is true only for a variant with a stock movement, wherever a Product is returned", async () => {
+    const product = await twoSizes();
+    const [small, medium] = product.variants;
+    expect(product.variants.map((variant: { hasHistory: boolean }) => variant.hasHistory)).toEqual([false, false]);
+    await addMovement(medium.id);
+    const expected = [
+      [small.id, false],
+      [medium.id, true],
+    ];
+    const flags = (body: { variants: { id: string; hasHistory: boolean }[] }) =>
+      body.variants.map((variant) => [variant.id, variant.hasHistory]);
+
+    expect(flags(await read(product.id))).toEqual(expected);
+    expect(flags((await admin.get(PRODUCTS)).body.items[0])).toEqual(expected);
+    expect(flags((await admin.patch(`${PRODUCTS}/${product.id}/active`).send({ active: false })).body)).toEqual(
+      expected,
+    );
+    expect(flags((await save(product.id, formOf(await read(product.id)))).body)).toEqual(expected);
   });
 });
 

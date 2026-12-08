@@ -111,6 +111,11 @@ export const productSchema = z.object({
   variants: z.array(variantSchema).min(1, "Add at least one variant").max(100),
 });
 
+/** A save over an existing product names the version it was made from. */
+export const productUpdateSchema = productSchema.extend({ version: z.number().int().min(1).max(MAX_INT) });
+
+export const productActiveSchema = z.object({ active: z.boolean() });
+
 export const productQuerySchema = z.object({
   ...pageQuery,
   q: text.trim().max(200).optional(),
@@ -126,4 +131,5 @@ export type UpdateCategoryInput = z.infer<typeof updateCategorySchema>;
 export type CreateColourInput = z.infer<typeof createColourSchema>;
 export type UpdateColourInput = z.infer<typeof updateColourSchema>;
 export type ProductInput = z.infer<typeof productSchema>;
+export type ProductUpdate = z.infer<typeof productUpdateSchema>;
 export type ProductQuery = z.infer<typeof productQuerySchema>;

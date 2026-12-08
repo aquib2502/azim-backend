@@ -113,8 +113,9 @@ describe("what the public may learn", () => {
     }
 
     for (const text of texts) {
-      expect(text).not.toMatch(/stockOnHand|lowStockThreshold|SECRET-SKU/i);
+      expect(text).not.toMatch(/stockOnHand|lowStockThreshold|hasHistory|SECRET-SKU/i);
       expect(text).not.toContain('"sku"');
+      expect(text).not.toContain('"version"');
     }
   });
 
@@ -219,6 +220,17 @@ describe("what the public may learn", () => {
 });
 
 describe("GET /store/products/:slug", () => {
+  it("lists the variants in the shop's order, not the order they were added in", async () => {
+    const product = await makeProduct({ variants: [variantInput({ size: "L" }), variantInput({ size: "S" })] });
+    const [large, small] = product.variants.map((variant) => variant.id) as [string, string];
+    await prisma.variant.update({ where: { id: large }, data: { order: 1 } });
+    await prisma.variant.update({ where: { id: small }, data: { order: 0 } });
+
+    const detail = await ok(`/products/${product.slug}`);
+
+    expect(detail.variants.map((variant: { size: string }) => variant.size)).toEqual(["S", "L"]);
+  });
+
   it("is the PublicProduct of the contract", async () => {
     const { product, colour, media, category, sizeGuide } = await seedShop();
 

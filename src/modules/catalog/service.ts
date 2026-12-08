@@ -12,6 +12,7 @@ import type {
   CreateColourInput,
   ProductInput,
   ProductQuery,
+  ProductUpdate,
   UpdateCategoryInput,
   UpdateColourInput,
 } from "./schema.js";
@@ -19,6 +20,13 @@ import type {
 type Tx = Prisma.TransactionClient;
 
 export const colourSelect = { id: true, name: true, hex: true } as const;
+
+/** The order of a product's variants wherever they are listed. */
+export const variantOrder: Prisma.VariantOrderByWithRelationInput[] = [
+  { order: "asc" },
+  { createdAt: "asc" },
+  { id: "asc" },
+];
 
 export const categorySelect = {
   id: true,
@@ -42,6 +50,7 @@ const productSelect = {
   active: true,
   featured: true,
   trackStock: true,
+  version: true,
   tags: true,
   needs: true,
   audiences: true,
@@ -61,14 +70,23 @@ const productSelect = {
       lowStockThreshold: true,
       stockOnHand: true,
       active: true,
+      _count: { select: { movements: true } },
     },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    orderBy: variantOrder,
   },
 } satisfies Prisma.ProductSelect;
 
+type ProductRow = Prisma.ProductGetPayload<{ select: typeof productSelect }>;
+
+/** The admin's Product: of a variant's movements it says only whether there are any. */
+const toProduct = ({ variants, ...product }: ProductRow) => ({
+  ...product,
+  variants: variants.map(({ _count, ...variant }) => ({ ...variant, hasHistory: _count.movements > 0 })),
+});
+
 export type Category = Prisma.CategoryGetPayload<{ select: typeof categorySelect }>;
 export type Colour = Prisma.ColourGetPayload<{ select: typeof colourSelect }>;
-export type Product = Prisma.ProductGetPayload<{ select: typeof productSelect }>;
+export type Product = ReturnType<typeof toProduct>;
 
 const prismaCode = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError ? error.code : undefined;
@@ -227,13 +245,17 @@ export async function listProducts({ q, categoryId, active, ...page }: ProductQu
     }),
     prisma.product.count({ where }),
   ]);
-  return { items, page: page.page, pageSize: page.pageSize, total };
+  return { items: items.map(toProduct), page: page.page, pageSize: page.pageSize, total };
 }
 
-export async function getProduct(id: string): Promise<Product> {
-  const product = await prisma.product.findUnique({ where: { id }, select: productSelect });
+async function findProduct(db: Tx, id: string): Promise<Product> {
+  const product = await db.product.findUnique({ where: { id }, select: productSelect });
   if (!product) throw productNotFound();
-  return product;
+  return toProduct(product);
+}
+
+export function getProduct(id: string): Promise<Product> {
+  return findProduct(prisma, id);
 }
 
 type ExistingVariant = { id: string; size: string | null; colourId: string | null; sku: string };
@@ -276,7 +298,7 @@ async function checkReferences(tx: Tx, input: ProductInput, existing: ExistingVa
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const newSku = () => `AZ-${Array.from({ length: 6 }, () => BASE32[randomInt(BASE32.length)]).join("")}`;
 
-/** Rows are listed oldest first, so new ones are stamped a millisecond apart to keep the input's order. */
+/** Creation time orders rows listed in the same place, so new ones are stamped a millisecond apart. */
 const stamp = (start: number, index: number) => new Date(start + index);
 
 async function writeVariants(
@@ -320,13 +342,13 @@ async function writeVariants(
   }
 
   const start = Date.now();
-  for (const [index, { id, sku, ...data }] of variants.entries()) {
+  for (const [order, { id, sku, ...data }] of variants.entries()) {
     if (id === undefined) {
       await tx.variant.create({
-        data: { ...data, productId, sku: sku ?? newSku(), createdAt: stamp(start, index) },
+        data: { ...data, order, productId, sku: sku ?? newSku(), createdAt: stamp(start, order) },
       });
     } else {
-      await tx.variant.update({ where: { id }, data: { ...data, sku: sku ?? before.get(id)!.sku } });
+      await tx.variant.update({ where: { id }, data: { ...data, order, sku: sku ?? before.get(id)!.sku } });
     }
   }
 }
@@ -370,7 +392,7 @@ async function finishProduct(
   await writeImages(tx, productId, input.images);
   await recomputeMinPrice(tx, productId);
   await audit(tx, userId, action, "Product", productId);
-  return tx.product.findUniqueOrThrow({ where: { id: productId }, select: productSelect });
+  return findProduct(tx, productId);
 }
 
 /** The input's columns of the product row; its variants and images are rows of their own. */
@@ -407,12 +429,21 @@ export function createProduct(input: ProductInput, userId: string | null): Promi
   });
 }
 
-/** Replaces the product with the input. Without a slug the old one stays, so links keep working. */
-export function updateProduct(id: string, input: ProductInput, userId: string | null): Promise<Product> {
+/**
+ * Replaces the product with the input. Without a slug the old one stays, so links keep working.
+ * A save made from an older version is refused, or it would undo what was changed since.
+ */
+export function updateProduct(id: string, input: ProductUpdate, userId: string | null): Promise<Product> {
   return write(async (tx) => {
     // Two saves of one product must not interleave their variants.
-    const locked = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "Product" WHERE id = ${id} FOR UPDATE`;
-    if (!locked.length) throw productNotFound();
+    const [locked] = await tx.$queryRaw<{ version: number }[]>`
+      SELECT version FROM "Product" WHERE id = ${id} FOR UPDATE`;
+    if (!locked) throw productNotFound();
+    // Before the references are judged: a stale copy may name variants that are gone by now.
+    if (locked.version !== input.version) {
+      const message = "This product was changed since you opened it. Reload it and make your change again";
+      throw new AppError("CONFLICT", message);
+    }
 
     const existing = await tx.variant.findMany({
       where: { productId: id },
@@ -420,8 +451,22 @@ export function updateProduct(id: string, input: ProductInput, userId: string | 
     });
     await checkReferences(tx, input, existing);
 
-    await tx.product.update({ where: { id }, data: productColumns(input) });
+    await tx.product.update({ where: { id }, data: { ...productColumns(input), version: { increment: 1 } } });
     return finishProduct(tx, id, input, existing, userId, "update");
+  });
+}
+
+/** Shows or hides a product, leaving everything else. Asking for what it already is changes nothing. */
+export function setProductActive(id: string, active: boolean, userId: string): Promise<Product> {
+  return write(async (tx) => {
+    const [locked] = await tx.$queryRaw<{ active: boolean }[]>`
+      SELECT active FROM "Product" WHERE id = ${id} FOR NO KEY UPDATE`;
+    if (!locked) throw productNotFound();
+    if (locked.active !== active) {
+      await tx.product.update({ where: { id }, data: { active, version: { increment: 1 } } });
+      await audit(tx, userId, active ? "activate" : "deactivate", "Product", id);
+    }
+    return findProduct(tx, id);
   });
 }
 

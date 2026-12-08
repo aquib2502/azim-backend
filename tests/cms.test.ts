@@ -528,7 +528,8 @@ describe("resolveHome", () => {
     expect(await resolveHome()).toHaveLength(1);
 
     const variants = [variantInput({ id: product.variants[0]!.id })];
-    await updateProduct(product.id, productInput(product.categoryId, { active: false, variants }), u);
+    const change = productInput(product.categoryId, { active: false, variants });
+    await updateProduct(product.id, { ...change, version: 1 }, u);
 
     expect(await resolveHome()).toEqual([]);
   });
@@ -699,6 +700,12 @@ describe("settings", () => {
     ["9170210873", "919170210873"],
     // Longer numbers already carry a country code.
     ["+44 7911 123456", "447911123456"],
+    // 00 is the international dialling prefix: the country code follows it.
+    ["0091 70210 87387", "917021087387"],
+    ["+0091-70210-87387", "917021087387"],
+    ["00 44 7911 123456", "447911123456"],
+    // Even ten digits after it are complete, and get no 91.
+    ["00 65 9123 4567", "6591234567"],
   ])("stores the WhatsApp number %j as %s", async (whatsappNumber, stored) => {
     const res = await put({ whatsappNumber });
 
@@ -706,7 +713,19 @@ describe("settings", () => {
     expect(res.body.whatsappNumber).toBe(stored);
   });
 
-  it.each(["702108738", "+91 70210", "", "call 917021087387", "1234567890123456"])(
+  it.each([
+    "702108738",
+    "+91 70210",
+    "",
+    "call 917021087387",
+    "1234567890123456",
+    // Ten digits from 0 are neither a mobile number nor one with its trunk 0.
+    "0702108738",
+    "07021 08738",
+    // Too short once the 00 is dropped.
+    "00702108738",
+    "0091 70210",
+  ])(
     "refuses the WhatsApp number %j",
     async (whatsappNumber) => {
       expectInvalid(await put({ whatsappNumber }), "whatsappNumber");

@@ -36,7 +36,11 @@ type Paged<T> = { items: T[]; page: number; pageSize: number; total: number }; /
 ```
 
 Error codes: `VALIDATION` 400, `UNAUTHENTICATED` 401, `CSRF` 403, `NOT_FOUND` 404, `CONFLICT` 409,
-`IN_USE` 409, `TRACKING_OFF` 409, `INSUFFICIENT_STOCK` 409, `RATE_LIMITED` 429.
+`IN_USE` 409, `TRACKING_OFF` 409, `INSUFFICIENT_STOCK` 409, `RATE_LIMITED` 429, `INTERNAL` 500.
+
+Every error response is sent with `Cache-Control: no-store`. One case keeps a status outside this list:
+a `/media` file request whose precondition fails or whose `Range` cannot be satisfied answers 412 or 416,
+with code `VALIDATION`.
 
 ### Shared types
 
@@ -61,15 +65,17 @@ type Variant = {
   id: Id; size: string | null; colour: Colour | null; sku: string;
   pricePaise: number | null; salePricePaise: number | null;
   lowStockThreshold: number | null; stockOnHand: number; active: boolean;
+  hasHistory: boolean; // has a stock movement: it cannot be removed, nor change its size or colour
 };
 type Product = {
   id: Id; title: string; slug: string; description: string; categoryId: Id;
   active: boolean; featured: boolean; trackStock: boolean;
+  version: number; // starts at 1; send it back to save the product, see "Product version"
   tags: string[]; needs: Need[]; audiences: Audience[]; purposes: Purpose[];
-  images: ProductImage[]; variants: Variant[];
+  images: ProductImage[]; variants: Variant[]; // variants in the order they were last saved in
 };
 
-// Public shapes. They never contain stockOnHand, sku or lowStockThreshold.
+// Public shapes. They never contain stockOnHand, sku, lowStockThreshold, hasHistory or version.
 type PublicVariant = {
   id: Id; size: string | null; colour: Colour | null;
   pricePaise: number | null; salePricePaise: number | null; stock: StockInfo;
@@ -105,7 +111,7 @@ type HomeSection = SectionContent & { id: Id; order: number; active: boolean };
 type PageSlug = "about" | "contact" | "faq" | "shipping" | "returns" | "privacy" | "terms";
 type Page = { slug: PageSlug; title: string; body: string /* Markdown */; active: boolean };
 type Settings = {
-  shopName: string; tagline: string; phone: string; whatsappNumber: string; // digits only
+  shopName: string; tagline: string; phone: string; whatsappNumber: string; // digits only, see below
   address: string; openingHours: string; footerBlurb: string; defaultLowStockThreshold: number;
 };
 
@@ -136,6 +142,14 @@ Product level: tracking off → `untracked`; all active variants 0 → `sold_out
 away a quantity above a variant's threshold.
 
 **Effective price:** `salePricePaise ?? pricePaise`.
+
+**Variant order:** a variant's place in `ProductInput.variants` is saved, and every list of variants
+(admin product, inventory, public product) shows a product's variants in that order.
+
+**WhatsApp number:** may be typed with spaces and `+ - ( ) .`; stored as 10 to 15 digits. A leading `00`
+is dropped and what follows is kept as it is (`0091 70210 87387` → `917021087387`). Otherwise ten digits
+get `91`, and eleven digits starting with `0` become `91` and the other ten. Ten digits starting with `0`,
+or fewer than ten digits, are refused (400 `VALIDATION`, field `whatsappNumber`).
 
 ### Public endpoints (`/store`)
 
@@ -180,8 +194,11 @@ Every non-GET except login needs header `x-csrf-token` equal to the session's to
 | PUT `/admin/categories/order` | `{ ids }` → 204 |
 | GET, POST `/admin/colours`; PATCH, DELETE `/admin/colours/:id` | `{ name, hex }` |
 | GET `/admin/products` | `Paged<Product>`; `q`, `categoryId`, `active` |
-| GET, PATCH, DELETE `/admin/products/:id`; POST `/admin/products` | `ProductInput` |
-| PUT `/admin/products/:id/tracking` | `{ enabled, openings: { variantId, quantity }[] }` |
+| GET, DELETE `/admin/products/:id` | → `Product` / 204 |
+| POST `/admin/products` | `ProductInput` → 201 `Product` |
+| PATCH `/admin/products/:id` | `ProductUpdate` (replaces the product) → `Product`; 409 `CONFLICT` if `version` is stale |
+| PATCH `/admin/products/:id/active` | `{ active: boolean }` → `Product`; changes nothing else, needs no `version` |
+| PUT `/admin/products/:id/tracking` | `{ enabled, openings: { variantId, quantity }[] }` → 204 |
 | GET `/admin/media`; POST (multipart `file`, `alt`); PATCH `/:id` `{ alt }`; DELETE `/:id` | `Media` |
 | GET `/admin/inventory` | `Paged<InventoryRow>`; `q`, `categoryId`, `state`, `active` (the variant flag) |
 | POST `/admin/inventory/:variantId/stock` | `StockInput` → `{ stockOnHand, movement: StockMovement \| null }` |
@@ -194,12 +211,13 @@ Every non-GET except login needs header `x-csrf-token` equal to the session's to
 | GET `/admin/analytics?from&to` | `Analytics` |
 
 ```ts
-type ProductInput = Omit<Product, "id" | "slug" | "trackStock" | "images" | "variants"> & {
+type ProductInput = Omit<Product, "id" | "slug" | "trackStock" | "version" | "images" | "variants"> & {
   slug?: string; // generated from title when absent; unique
   images: { mediaId: Id; colourId: Id | null; display: ImageDisplay; order: number }[];
   variants: { id?: Id; size: string | null; colourId: Id | null; sku?: string; pricePaise: number | null;
               salePricePaise: number | null; lowStockThreshold: number | null; active: boolean }[]; // min 1
 }; // stock is never set through this input
+type ProductUpdate = ProductInput & { version: number }; // the version of the Product being edited
 type StockInput = {
   mode: "add" | "remove" | "set"; quantity: number; // integer; add/remove >= 1, set >= 0; max 100000
   reason: MovementReason; note?: string; requestId: string; // uuid, one per user action
@@ -219,6 +237,14 @@ type Analytics = {
   notMoved: { variantId: Id; label: string; stockOnHand: number }[]; // tracked, in stock, no movement in range; max 20
 };
 ```
+
+**Product version:** a full save replaces everything the product form holds, so it must be made from the
+current copy. `version` goes up by one on every full save, and whenever the active route, the inventory
+variant PATCH (`active`, `lowStockThreshold`) or the tracking route actually changes something. Stock
+movements leave it alone. A full save with an older `version` changes nothing and answers 409 `CONFLICT`:
+reload the product and make the change again. The slug and variant conflicts of a save are also
+`CONFLICT`, so show the response's `message`. The tracking route returns no body: reload the product after
+it before saving the form.
 
 Dashboard: `activeProducts` counts active products with at least one active variant, and `activeVariants`
 the active variants of active products, tracked or not. Units in stock, stock value, unpriced units and the

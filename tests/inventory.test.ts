@@ -325,13 +325,15 @@ describe("a stock change overlapping a catalogue write", () => {
     const variants = [variantInput({ size: "S", sku: "S-1" }), variantInput({ size: "M", sku: "M-1" })];
     const product = await trackedProduct({ categoryId, variants });
     const [small, medium] = product.variants.map((variant) => variant.id) as [string, string];
-    const input = (sizeOfMedium: string | null) =>
-      productInput(categoryId, {
+    const input = (sizeOfMedium: string | null) => ({
+      ...productInput(categoryId, {
         variants: [
           variantInput({ id: small, size: "S", sku: "S-1" }),
           ...(sizeOfMedium === null ? [] : [variantInput({ id: medium, size: sizeOfMedium, sku: "M-1" })]),
         ],
-      });
+      }),
+      version: 1,
+    });
     return { productId: product.id, medium, input };
   }
 

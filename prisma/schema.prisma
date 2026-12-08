@@ -156,6 +156,8 @@ model Product {
   active        Boolean    @default(true)
   featured      Boolean    @default(false)
   trackStock    Boolean    @default(false)
+  // Goes up when something the product form writes changes, so a save made from an old copy is refused.
+  version       Int        @default(1)
   tags          String[]   @default([])
   needs         Need[]     @default([])
   audiences     Audience[] @default([])
@@ -200,6 +202,8 @@ model Variant {
   lowStockThreshold Int?
   stockOnHand       Int      @default(0)
   active            Boolean  @default(true)
+  // The variant's place in its product's list.
+  order             Int      @default(0)
 
   product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
   colour    Colour?         @relation(fields: [colourId], references: [id], onDelete: Restrict)

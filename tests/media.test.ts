@@ -225,6 +225,22 @@ describe("serving /media", () => {
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
   });
 
+  it.each([
+    ["a Range past the end of the file", "range", "bytes=999999-", 416],
+    ["an If-Match that no longer holds", "if-match", '"something-else"', 412],
+  ])("does not let the answer to %s be cached", async (_what, header, value, status) => {
+    const media = await uploaded();
+
+    const res = await request(createApp()).get(media.path).set(header, value);
+
+    expect(res.status, res.text).toBe(status);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.headers["content-type"]).toContain("application/json");
+    expect(res.headers).not.toHaveProperty("last-modified");
+    expect(res.body.error.code).toBe("VALIDATION");
+    if (status === 416) expect(res.headers["content-range"]).toMatch(/^bytes \*\/\d+$/);
+  });
+
   it("keeps the same-origin policy everywhere else", async () => {
     const res = await request(createApp()).get("/api/v1/health");
     expect(res.headers["cross-origin-resource-policy"]).toBe("same-origin");
@@ -252,7 +268,7 @@ describe("serving /media", () => {
         const res = await request(app).get(path);
         expect(res.status, path).toBe(404);
         expect(res.body.error.code, path).toBe("NOT_FOUND");
-        expect(res.headers["cache-control"] ?? "", path).not.toContain("immutable");
+        expect(res.headers["cache-control"], path).toBe("no-store");
       }
     } finally {
       await rm(join(env.UPLOAD_DIR, "..", outside), { force: true });

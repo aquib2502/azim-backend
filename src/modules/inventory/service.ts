@@ -7,7 +7,7 @@ import { AppError } from "../../lib/errors.js";
 import { pageArgs, type Paged } from "../../lib/pagination.js";
 import { prisma } from "../../lib/prisma.js";
 import { likeLiteral } from "../../lib/strings.js";
-import { recomputeMinPrice } from "../catalog/service.js";
+import { recomputeMinPrice, variantOrder } from "../catalog/service.js";
 import type { InventoryQuery, LedgerQuery, StockInput, TrackingInput, UpdateVariantInput } from "./schema.js";
 import { stockStatus, type StockState } from "./stock-status.js";
 
@@ -70,12 +70,12 @@ async function lockVariant(tx: Tx, variantId: string, productLock: Prisma.Sql) {
 
   const [product] = await tx.$queryRaw<{ trackStock: boolean }[]>`
     SELECT "trackStock" FROM "Product" WHERE id = ${productId} ${productLock}`;
-  const [variant] = await tx.$queryRaw<{ stockOnHand: number }[]>`
-    SELECT "stockOnHand" FROM "Variant" WHERE id = ${variantId} FOR UPDATE`;
+  const [variant] = await tx.$queryRaw<{ stockOnHand: number; active: boolean; lowStockThreshold: number | null }[]>`
+    SELECT "stockOnHand", active, "lowStockThreshold" FROM "Variant" WHERE id = ${variantId} FOR UPDATE`;
   // Either may have been deleted while we waited for the lock.
   if (!product || !variant) throw variantNotFound();
 
-  return { productId, trackStock: product.trackStock, stockOnHand: variant.stockOnHand };
+  return { productId, trackStock: product.trackStock, ...variant };
 }
 
 type Move = {
@@ -218,7 +218,7 @@ export async function setTracking(
       }
     }
 
-    await tx.product.update({ where: { id: productId }, data: { trackStock: enabled } });
+    await tx.product.update({ where: { id: productId }, data: { trackStock: enabled, version: { increment: 1 } } });
     await audit(tx, userId, enabled ? "start-tracking" : "stop-tracking", "Product", productId);
   });
 }
@@ -307,8 +307,7 @@ function stateWhere(state: StockState, fallback: number): Prisma.VariantWhereInp
 const inventoryOrder: Prisma.VariantOrderByWithRelationInput[] = [
   { product: { title: "asc" } },
   { productId: "asc" },
-  { createdAt: "asc" },
-  { id: "asc" },
+  ...variantOrder,
 ];
 
 /** The variants that stock quantities and values count: tracked and active, of an active product. */
@@ -356,10 +355,15 @@ export async function listInventory({
 export function updateVariant(variantId: string, input: UpdateVariantInput, userId: string): Promise<InventoryRow> {
   return prisma.$transaction(async (tx) => {
     // The strength recomputeMinPrice needs, taken before the variant to keep the lock order.
-    const { productId } = await lockVariant(tx, variantId, Prisma.sql`FOR NO KEY UPDATE`);
+    const { productId, ...before } = await lockVariant(tx, variantId, Prisma.sql`FOR NO KEY UPDATE`);
 
     await tx.variant.update({ where: { id: variantId }, data: input });
     if (input.active !== undefined) await recomputeMinPrice(tx, productId);
+    // The product form writes these too, so a copy of it opened before this change must not save over it.
+    const changed =
+      (input.active !== undefined && input.active !== before.active) ||
+      (input.lowStockThreshold !== undefined && input.lowStockThreshold !== before.lowStockThreshold);
+    if (changed) await tx.product.update({ where: { id: productId }, data: { version: { increment: 1 } } });
     await audit(tx, userId, "update", "Variant", variantId);
 
     const row = await tx.variant.findUniqueOrThrow({ where: { id: variantId }, select: rowSelect });

@@ -6,8 +6,10 @@ import {
   createCategorySchema,
   createColourSchema,
   orderSchema,
+  productActiveSchema,
   productQuerySchema,
   productSchema,
+  productUpdateSchema,
   updateCategorySchema,
   updateColourSchema,
 } from "./schema.js";
@@ -23,6 +25,7 @@ import {
   listColours,
   listProducts,
   orderCategories,
+  setProductActive,
   updateCategory,
   updateColour,
   updateProduct,
@@ -89,9 +92,17 @@ productRoutes.get("/:id", validate({ params: idParamsSchema }), async (_req, res
   res.json(await getProduct(res.locals.input.params.id));
 });
 
-productRoutes.patch("/:id", validate({ params: idParamsSchema, body: productSchema }), async (_req, res) => {
+productRoutes.patch("/:id", validate({ params: idParamsSchema, body: productUpdateSchema }), async (_req, res) => {
   res.json(await updateProduct(res.locals.input.params.id, res.locals.input.body, actorId(res)));
 });
+
+productRoutes.patch(
+  "/:id/active",
+  validate({ params: idParamsSchema, body: productActiveSchema }),
+  async (_req, res) => {
+    res.json(await setProductActive(res.locals.input.params.id, res.locals.input.body.active, actorId(res)));
+  },
+);
 
 productRoutes.delete("/:id", validate({ params: idParamsSchema }), async (_req, res) => {
   await deleteProduct(res.locals.input.params.id, actorId(res));

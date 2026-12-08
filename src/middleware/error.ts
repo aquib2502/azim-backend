@@ -29,6 +29,15 @@ function toAppError(error: unknown): AppError {
   return new AppError("INTERNAL", "Something went wrong");
 }
 
+/** What a failed conditional or range request is answered with: a client acts on these, so they stay. */
+const KEPT_STATUSES = new Set<unknown>([412, 416]);
+
+/**
+ * Whatever failed part-way may have described what it meant to send, as the file server does before it
+ * finds a Range unusable. None of that is true of an error, and least of all that it may be kept.
+ */
+const STALE_HEADERS = ["Content-Type", "ETag", "Last-Modified"];
+
 export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) {
     next(error);
@@ -37,5 +46,8 @@ export const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
   const { status, code, message, fields } = toAppError(error);
   // pino-http logs res.err with the request; the client never sees it.
   if (code === "INTERNAL") res.err = error as Error;
-  res.status(status).json({ error: { code, message, fields } });
+  const sent = (error as { status?: unknown } | null)?.status;
+  for (const header of STALE_HEADERS) res.removeHeader(header);
+  res.set("Cache-Control", "no-store");
+  res.status(KEPT_STATUSES.has(sent) ? (sent as number) : status).json({ error: { code, message, fields } });
 };

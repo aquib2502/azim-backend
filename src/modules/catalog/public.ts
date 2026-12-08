@@ -2,7 +2,7 @@ import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 import { stockStatus, type StockInfo } from "../inventory/stock-status.js";
 import { mediaSelect } from "../media/service.js";
-import { categorySelect, colourSelect, type Category, type Colour } from "./service.js";
+import { categorySelect, colourSelect, variantOrder, type Category, type Colour } from "./service.js";
 
 // What the public may see of the catalogue, and in what shape. Nothing here may carry
 // stockOnHand, sku or lowStockThreshold into a result.
@@ -40,7 +40,7 @@ export const productCardSelect = {
   variants: {
     where: { active: true },
     select: { pricePaise: true, salePricePaise: true, stockOnHand: true, lowStockThreshold: true },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    orderBy: variantOrder,
   },
 } satisfies Prisma.ProductSelect;
 

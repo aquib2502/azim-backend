@@ -1,6 +1,7 @@
 import { MovementReason } from "../../generated/prisma/enums.js";
 import { dayOf, daysBetween } from "../../lib/dates.js";
 import { prisma } from "../../lib/prisma.js";
+import { variantOrder } from "../catalog/service.js";
 import {
   countedVariants,
   ledgerWhere,
@@ -107,7 +108,7 @@ export async function getAnalytics(from: string, to: string): Promise<Analytics>
     prisma.variant.findMany({
       where: { ...countedVariants, stockOnHand: { gt: 0 }, movements: { none: where } },
       select: { ...labelSelect, stockOnHand: true },
-      orderBy: [{ stockOnHand: "desc" }, { product: { title: "asc" } }, { createdAt: "asc" }, { id: "asc" }],
+      orderBy: [{ stockOnHand: "desc" }, { product: { title: "asc" } }, { productId: "asc" }, ...variantOrder],
       take: NOT_MOVED,
     }),
   ]);
