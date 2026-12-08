@@ -5,6 +5,7 @@ const redact = [
   "req.headers.cookie",
   "req.headers.authorization",
   'req.headers["x-csrf-token"]',
+  'req.headers["x-internal-key"]',
   'res.headers["set-cookie"]',
 ];
 

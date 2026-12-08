@@ -18,7 +18,7 @@ import type {
 
 type Tx = Prisma.TransactionClient;
 
-const colourSelect = { id: true, name: true, hex: true } as const;
+export const colourSelect = { id: true, name: true, hex: true } as const;
 
 export const categorySelect = {
   id: true,

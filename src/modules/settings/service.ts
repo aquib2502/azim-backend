@@ -40,6 +40,16 @@ export async function getSettings(): Promise<Settings> {
   return prisma.setting.findUniqueOrThrow({ where: { id: ID }, select });
 }
 
+export type PublicSettings = Omit<Settings, "defaultLowStockThreshold">;
+
+/** For the store. Unlike getSettings it writes nothing: a missing row reads as the defaults. */
+export async function getPublicSettings(): Promise<PublicSettings> {
+  const row = await prisma.setting.findUnique({ where: { id: ID }, select });
+  const settings: PublicSettings & Partial<Settings> = { ...(row ?? DEFAULTS) };
+  delete settings.defaultLowStockThreshold;
+  return settings;
+}
+
 /** Expects input parsed by settingsSchema. userId is null for system actions such as seeding. */
 export function saveSettings(input: Settings, userId: string | null): Promise<Settings> {
   return prisma.$transaction(async (tx) => {

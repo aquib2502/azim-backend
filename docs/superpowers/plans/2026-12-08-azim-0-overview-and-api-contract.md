@@ -157,6 +157,11 @@ variants `<= default threshold` → `low`; else `in_stock`.
 Cart cookie `azim_cart`: random 32 bytes, `HttpOnly`, `SameSite=Lax`, `Secure` in production, 30 days.
 Cart writes require an `Origin` header listed in `ALLOWED_ORIGINS`.
 
+`/store` allows 300 requests per minute per client address. Behind the store's proxy that address comes
+from `X-Forwarded-For`, trusted only from the hops in `TRUST_PROXY` (default `loopback, uniquelocal`), so
+the API is never published directly. A request whose `x-internal-key` header equals `INTERNAL_API_KEY`
+(optional, at least 32 characters, server side only) skips this limit and gains nothing else.
+
 ### Admin endpoints (`/admin`)
 
 Session cookie `azim_admin` (`HttpOnly`, `SameSite=Lax`, `Secure` in production, 7 days sliding).
