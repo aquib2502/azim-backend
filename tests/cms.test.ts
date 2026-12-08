@@ -675,6 +675,21 @@ describe("settings", () => {
     expect((await auditRows("Setting"))[0]).toEqual({ userId: u, action: "update", entityId: "shop" });
   });
 
+  it.each([
+    ["70210 87387", "917021087387"],
+    ["07021087387", "917021087387"],
+    ["070210-87387", "917021087387"],
+    // Ten digits are an Indian mobile number even when they begin like the country code.
+    ["9170210873", "919170210873"],
+    // Longer numbers already carry a country code.
+    ["+44 7911 123456", "447911123456"],
+  ])("stores the WhatsApp number %j as %s", async (whatsappNumber, stored) => {
+    const res = await put({ whatsappNumber });
+
+    expect(res.status, res.text).toBe(200);
+    expect(res.body.whatsappNumber).toBe(stored);
+  });
+
   it.each(["702108738", "+91 70210", "", "call 917021087387", "1234567890123456"])(
     "refuses the WhatsApp number %j",
     async (whatsappNumber) => {
@@ -687,7 +702,7 @@ describe("settings", () => {
       shopName: "Azim",
       tagline: "",
       phone: "",
-      whatsappNumber: "9170210873",
+      whatsappNumber: "919876543210",
       address: "1 Road\nMumbai",
       openingHours: "10 to 8",
       footerBlurb: "Books and caps.",
