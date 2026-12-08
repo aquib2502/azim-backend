@@ -100,6 +100,7 @@ type SectionContent =
 type HomeSection = SectionContent & { id: Id; order: number; active: boolean };
 // Public: same union, with productIds/slides/categoryIds/mediaIds replaced by
 // resolved `products: ProductCard[]`, `categories: (Category & { productCount: number })[]`, `media: Media[]`.
+// The public hero resolves slides to `content.products: (ProductCard & { fit; backdrop })[]`.
 
 type PageSlug = "about" | "contact" | "faq" | "shipping" | "returns" | "privacy" | "terms";
 type Page = { slug: PageSlug; title: string; body: string /* Markdown */; active: boolean };
@@ -175,7 +176,7 @@ Every non-GET except login needs header `x-csrf-token` equal to the session's to
 | GET, PATCH, DELETE `/admin/products/:id`; POST `/admin/products` | `ProductInput` |
 | PUT `/admin/products/:id/tracking` | `{ enabled, openings: { variantId, quantity }[] }` |
 | GET `/admin/media`; POST (multipart `file`, `alt`); PATCH `/:id` `{ alt }`; DELETE `/:id` | `Media` |
-| GET `/admin/inventory` | `Paged<InventoryRow>`; `q`, `categoryId`, `state`, `active` |
+| GET `/admin/inventory` | `Paged<InventoryRow>`; `q`, `categoryId`, `state`, `active` (the variant flag) |
 | POST `/admin/inventory/:variantId/stock` | `StockInput` → `{ stockOnHand, movement: StockMovement \| null }` |
 | PATCH `/admin/inventory/:variantId` | `{ active?, lowStockThreshold? }` → `InventoryRow` |
 | GET `/admin/ledger`, `/admin/ledger.csv` | `Paged<StockMovement>` / CSV; `variantId`, `productId`, `reason`, `from`, `to` (`YYYY-MM-DD`) |
