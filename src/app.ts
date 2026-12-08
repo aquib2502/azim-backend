@@ -4,6 +4,7 @@ import { pinoHttp } from "pino-http";
 import { logger } from "./lib/logger.js";
 import { prisma } from "./lib/prisma.js";
 import { errorHandler, notFound } from "./middleware/error.js";
+import { adminRoutes } from "./modules/admin.js";
 
 export function createApp(): express.Express {
   const app = express();
@@ -16,6 +17,8 @@ export function createApp(): express.Express {
     await prisma.$queryRaw`SELECT 1`;
     res.json({ status: "ok" });
   });
+
+  app.use("/api/v1/admin", adminRoutes());
 
   app.use(notFound);
   app.use(errorHandler);

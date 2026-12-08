@@ -1,0 +1,20 @@
+import { Router } from "express";
+import { requireAdmin } from "../middleware/auth.js";
+import { requireCsrf } from "../middleware/csrf.js";
+import { loginRoutes, sessionRoutes } from "./auth/routes.js";
+import { userRoutes } from "./users/routes.js";
+
+/** Everything under /api/v1/admin. Add new routes below the guard, never above it. */
+export function adminRoutes(): Router {
+  const router = Router();
+  router.use((_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  router.use("/auth", loginRoutes());
+
+  router.use(requireAdmin, requireCsrf);
+  router.use("/auth", sessionRoutes);
+  router.use("/users", userRoutes);
+  return router;
+}

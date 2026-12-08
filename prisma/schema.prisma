@@ -6,3 +6,285 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+// The migrations also hold rules this file cannot express: NULLS NOT DISTINCT on the Variant
+// size and colour index, the stockOnHand check and the append-only StockMovement trigger.
+
+enum ImageDisplay {
+  cover
+  photo
+}
+
+enum Need {
+  books
+  care
+  prayer
+  clothing
+  gifts
+}
+
+enum Audience {
+  myself
+  family
+  someone
+  child
+  household
+}
+
+enum Purpose {
+  everyday
+  worship
+  learning
+  gifting
+  occasion
+}
+
+enum MovementReason {
+  opening
+  received
+  removed
+  damaged
+  correction
+}
+
+enum HomeSectionType {
+  hero
+  category_tiles
+  product_row
+  collection_banner
+  promo_rows
+  recommend_teaser
+  feature_points
+}
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+  email        String   @unique
+  passwordHash String
+
+  sessions       Session[]
+  stockMovements StockMovement[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  tokenHash String   @unique
+  csrfToken String
+  userId    String
+  expiresAt DateTime @db.Timestamptz(3)
+
+  user AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  // Null for system actions. Deliberately not a foreign key: the record of who did
+  // something must survive the deletion of that account.
+  userId    String?
+  action    String
+  entity    String
+  entityId  String
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+model Media {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  path      String   @unique
+  alt       String
+  width     Int
+  height    Int
+
+  categories    Category[]
+  productImages ProductImage[]
+}
+
+model Category {
+  id           String       @id @default(cuid())
+  createdAt    DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime     @updatedAt @db.Timestamptz(3)
+  name         String
+  shortName    String
+  slug         String       @unique
+  description  String       @default("")
+  imageId      String?
+  imageDisplay ImageDisplay @default(cover)
+  order        Int          @default(0)
+  active       Boolean      @default(true)
+  sizeGuide    Json?
+
+  image    Media?    @relation(fields: [imageId], references: [id], onDelete: Restrict)
+  products Product[]
+
+  @@index([imageId])
+}
+
+model Colour {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  name      String   @unique
+  hex       String
+
+  variants      Variant[]
+  productImages ProductImage[]
+}
+
+model Product {
+  id            String     @id @default(cuid())
+  createdAt     DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime   @updatedAt @db.Timestamptz(3)
+  title         String
+  slug          String     @unique
+  description   String     @default("")
+  categoryId    String
+  active        Boolean    @default(true)
+  featured      Boolean    @default(false)
+  trackStock    Boolean    @default(false)
+  tags          String[]   @default([])
+  needs         Need[]     @default([])
+  audiences     Audience[] @default([])
+  purposes      Purpose[]  @default([])
+  minPricePaise Int?
+
+  category Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  images   ProductImage[]
+  variants Variant[]
+
+  @@index([categoryId])
+}
+
+model ProductImage {
+  id        String       @id @default(cuid())
+  createdAt DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime     @updatedAt @db.Timestamptz(3)
+  productId String
+  mediaId   String
+  colourId  String?
+  display   ImageDisplay @default(cover)
+  order     Int          @default(0)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  media   Media   @relation(fields: [mediaId], references: [id], onDelete: Restrict)
+  colour  Colour? @relation(fields: [colourId], references: [id], onDelete: SetNull)
+
+  @@index([productId])
+  @@index([mediaId])
+}
+
+model Variant {
+  id                String   @id @default(cuid())
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+  productId         String
+  size              String?
+  colourId          String?
+  sku               String   @unique
+  pricePaise        Int?
+  salePricePaise    Int?
+  lowStockThreshold Int?
+  stockOnHand       Int      @default(0)
+  active            Boolean  @default(true)
+
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  colour    Colour?         @relation(fields: [colourId], references: [id], onDelete: Restrict)
+  movements StockMovement[]
+  cartLines CartLine[]
+
+  @@unique([productId, size, colourId])
+  @@index([colourId])
+}
+
+/// Append-only: a database trigger refuses UPDATE and DELETE.
+model StockMovement {
+  id           String         @id @default(cuid())
+  createdAt    DateTime       @default(now()) @db.Timestamptz(3)
+  variantId    String
+  reason       MovementReason
+  quantity     Int
+  balanceAfter Int
+  note         String?
+  userId       String
+  requestId    String         @unique
+
+  variant Variant   @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  user    AdminUser @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([variantId, createdAt])
+  @@index([createdAt])
+  @@index([userId])
+}
+
+model HomeSection {
+  id        String          @id @default(cuid())
+  createdAt DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime        @updatedAt @db.Timestamptz(3)
+  type      HomeSectionType
+  content   Json
+  order     Int             @default(0)
+  active    Boolean         @default(true)
+}
+
+model Page {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  slug      String   @unique
+  title     String
+  body      String   @default("")
+  active    Boolean  @default(false)
+}
+
+/// A single row.
+model Setting {
+  id                       String   @id @default("shop")
+  createdAt                DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt                DateTime @updatedAt @db.Timestamptz(3)
+  shopName                 String   @default("")
+  tagline                  String   @default("")
+  phone                    String   @default("")
+  whatsappNumber           String   @default("917021087387")
+  address                  String   @default("")
+  openingHours             String   @default("")
+  footerBlurb              String   @default("")
+  defaultLowStockThreshold Int      @default(3)
+}
+
+model Cart {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  tokenHash String   @unique
+  expiresAt DateTime @db.Timestamptz(3)
+
+  lines CartLine[]
+
+  @@index([expiresAt])
+}
+
+model CartLine {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  cartId    String
+  variantId String
+  quantity  Int
+
+  cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variant Variant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, variantId])
+  @@index([variantId])
+}
