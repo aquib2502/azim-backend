@@ -311,7 +311,7 @@ const inventoryOrder: Prisma.VariantOrderByWithRelationInput[] = [
   { id: "asc" },
 ];
 
-/** The variants that stock figures count: tracked and active, of an active product. */
+/** The variants that stock quantities and values count: tracked and active, of an active product. */
 export const countedVariants = {
   active: true,
   product: { active: true, trackStock: true },

@@ -27,9 +27,17 @@ export type Dashboard = {
   recent: StockMovement[];
 };
 
-/** Every figure counts tracked, active variants of active products; recent is the ledger as it is. */
+/**
+ * The product and variant counts take every active variant of an active product, tracked or not. The
+ * stock figures and lists take only the tracked ones. recent is the ledger as it is.
+ */
 export async function getDashboard(): Promise<Dashboard> {
-  const [rows, recent] = await Promise.all([listCountedRows(), listLedger({ page: 1, pageSize: LIST })]);
+  const [activeProducts, activeVariants, rows, recent] = await Promise.all([
+    prisma.product.count({ where: { active: true, variants: { some: { active: true } } } }),
+    prisma.variant.count({ where: { active: true, product: { active: true } } }),
+    listCountedRows(),
+    listLedger({ page: 1, pageSize: LIST }),
+  ]);
 
   let unitsInStock = 0;
   let stockValuePaise = 0;
@@ -46,8 +54,8 @@ export async function getDashboard(): Promise<Dashboard> {
   const soldOut = rows.filter((row) => row.state === "sold_out");
 
   return {
-    activeProducts: new Set(rows.map((row) => row.productId)).size,
-    activeVariants: rows.length,
+    activeProducts,
+    activeVariants,
     unitsInStock,
     stockValuePaise,
     unpricedUnits,

@@ -213,4 +213,6 @@ type Analytics = {
 };
 ```
 
-Dashboard and stock value count tracked, active variants of active products only.
+Dashboard: `activeProducts` counts active products with at least one active variant, and `activeVariants`
+the active variants of active products, tracked or not. Units in stock, stock value, unpriced units and the
+low and sold-out lists and counts take tracked, active variants of active products only.

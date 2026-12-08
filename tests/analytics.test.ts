@@ -100,20 +100,38 @@ describe("dashboard", () => {
     expect((await getDashboard()).stockValuePaise).toBe(200_000_000_000_000);
   });
 
-  it("leaves untracked and inactive items out of every figure", async () => {
+  async function mixedShop() {
     await stocked({ title: "Counted" }, [{ onHand: 2 }, { onHand: 0 }]);
-    await stocked({ title: "Untracked", trackStock: false }, [{ onHand: 50 }, { onHand: 0 }]);
+    await stocked({ title: "Untracked", trackStock: false }, [{ onHand: 50 }, { onHand: 0, pricePaise: null }]);
     await stocked({ title: "Inactive product", active: false }, [{ onHand: 50 }, { onHand: 0 }]);
     await stocked({ title: "Inactive variants" }, [
       { onHand: 50, active: false },
       { onHand: 0, active: false },
       { onHand: 1, pricePaise: null, active: false },
     ]);
+  }
 
-    const dashboard = await getDashboard();
-    expect(dashboard).toMatchObject({
+  it("counts active products and variants, tracked or not", async () => {
+    await mixedShop();
+    // "Counted" and "Untracked"; a product with no active variant is not counted.
+    expect(await getDashboard()).toMatchObject({ activeProducts: 2, activeVariants: 4 });
+  });
+
+  it("shows the products of a shop that tracks nothing yet", async () => {
+    await stocked({ trackStock: false }, [{}, {}]);
+    expect(await getDashboard()).toMatchObject({
       activeProducts: 1,
       activeVariants: 2,
+      unitsInStock: 0,
+      lowCount: 0,
+      soldOutCount: 0,
+    });
+  });
+
+  it("leaves untracked and inactive items out of every stock figure", async () => {
+    await mixedShop();
+    const dashboard = await getDashboard();
+    expect(dashboard).toMatchObject({
       unitsInStock: 2,
       stockValuePaise: 20000,
       unpricedUnits: 0,
