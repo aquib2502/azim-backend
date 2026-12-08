@@ -3,6 +3,7 @@ import { requireAdmin } from "../middleware/auth.js";
 import { requireCsrf } from "../middleware/csrf.js";
 import { loginRoutes, sessionRoutes } from "./auth/routes.js";
 import { categoryRoutes, colourRoutes, productRoutes } from "./catalog/routes.js";
+import { mediaRoutes } from "./media/routes.js";
 import { userRoutes } from "./users/routes.js";
 
 /** Everything under /api/v1/admin. Add new routes below the guard, never above it. */
@@ -20,5 +21,6 @@ export function adminRoutes(): Router {
   router.use("/categories", categoryRoutes);
   router.use("/colours", colourRoutes);
   router.use("/products", productRoutes);
+  router.use("/media", mediaRoutes);
   return router;
 }

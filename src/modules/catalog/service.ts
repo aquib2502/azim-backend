@@ -5,6 +5,7 @@ import { AppError } from "../../lib/errors.js";
 import { pageArgs, type Paged } from "../../lib/pagination.js";
 import { prisma } from "../../lib/prisma.js";
 import { freeSlug, slugify } from "../../lib/slug.js";
+import { mediaSelect } from "../media/service.js";
 import type {
   CreateCategoryInput,
   CreateColourInput,
@@ -16,7 +17,6 @@ import type {
 
 type Tx = Prisma.TransactionClient;
 
-const mediaSelect = { id: true, path: true, alt: true, width: true, height: true } as const;
 const colourSelect = { id: true, name: true, hex: true } as const;
 
 const categorySelect = {
