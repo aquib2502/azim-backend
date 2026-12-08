@@ -1,3 +1,7 @@
+# Fixed, because volume names start with it: without this, redeploying from a renamed or new folder
+# would start with empty volumes. COMPOSE_PROJECT_NAME or -p still overrides it, for a separate copy.
+name: azim-backend
+
 services:
   db:
     image: postgres:17

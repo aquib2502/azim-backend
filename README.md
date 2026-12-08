@@ -25,6 +25,10 @@ container runs in production mode, so its cookies are sent over HTTPS (or to loc
 
 To update: back up, get the new code, then `docker compose up -d --build --wait`.
 
+The data stays with the project name `azim-backend`, set in `docker-compose.yml`, whatever the folder
+is called. Do not change it. A second copy on the same machine shares the same data and containers
+unless you give it another name with `COMPOSE_PROJECT_NAME` (and other ports).
+
 ## Develop
 
 Needs Node 22.13 or later, and Docker for the database.
@@ -98,10 +102,32 @@ scripts/restore.sh --yes backups/2026-12-08
 
 **This replaces the current database.** Without `--yes` nothing happens. The API is stopped during
 the restore and started again afterwards, applying any newer migrations. Images from the backup are
-added back; other image files are left where they are. If the restore fails, the API stays stopped:
-fix the reported problem and run it again.
+added back; other image files are left where they are.
 
-On a new machine: install Docker, copy the code, `.env` and the backup, then run the command above.
+The backup is loaded into a new database first and swapped in only when complete. If anything fails
+before the swap, the current database is not touched and the API stays stopped: fix the reported
+problem and run the restore again. If it fails after the swap, the script says that the database has
+been restored; see the error it prints and `docker compose logs api`.
+
+### Undo a restore
+
+The database that was replaced is kept as `azim_previous` **until the next successful restore**. So
+if you restored the wrong backup, go back to it before restoring anything else:
+
+```sh
+docker compose stop api
+docker compose exec db psql -U azim -d postgres -v ON_ERROR_STOP=1 --single-transaction -c 'ALTER DATABASE azim RENAME TO azim_wrong' -c 'ALTER DATABASE azim_previous RENAME TO azim'
+docker compose up -d --wait api
+```
+
+Anything changed since the restore is in `azim_wrong`, not in the database you went back to. Once
+you do not need it: `docker compose exec db dropdb -U azim azim_wrong`. Stop `npm run dev` first if
+it is running, as a database in use cannot be renamed. Images need nothing: a restore only adds
+files, so those of the database you go back to are still there.
+
+### Elsewhere
+
+On a new machine: install Docker, copy the code, `.env` and the backup, then run `scripts/restore.sh --yes <dir>`.
 
 To try a backup without touching the live data, restore it into a separate Compose project:
 
