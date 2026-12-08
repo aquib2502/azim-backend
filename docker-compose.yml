@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: azim
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: azim
+    ports:
+      - "5433:5432"
+    volumes:
+      - azim_pgdata:/var/lib/postgresql/data
+    configs:
+      # Runs once, when the volume is first created.
+      - source: create_test_db
+        target: /docker-entrypoint-initdb.d/create-test-db.sql
+    healthcheck:
+      # Over TCP, so the temporary server that runs the init scripts does not count as healthy.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "azim", "-d", "azim_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+configs:
+  create_test_db:
+    content: |
+      CREATE DATABASE azim_test;
+
+volumes:
+  azim_pgdata:
