@@ -1,0 +1,17 @@
+# Secrets and local data never go into the image.
+.env
+.env.*
+uploads/
+backups/
+*.dump
+*.tar
+*.partial
+
+.git/
+.superpowers/
+node_modules/
+dist/
+src/generated/
+docs/
+tests/
+*.log

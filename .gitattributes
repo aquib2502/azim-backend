@@ -1,2 +1,4 @@
 # Prisma checksums migration files byte for byte, so line endings must not change on checkout.
 prisma/migrations/** text eol=lf
+# Shell scripts with Windows line endings do not run.
+*.sh text eol=lf

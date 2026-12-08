@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: azim
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
     volumes:
       - azim_pgdata:/var/lib/postgresql/data
     configs:
@@ -21,6 +21,25 @@ services:
       timeout: 3s
       retries: 20
 
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Named one by one: the .env file is for development and must not reach the container whole.
+    environment:
+      DATABASE_URL: postgresql://azim:${POSTGRES_PASSWORD}@db:5432/azim
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS in .env}
+      # Names or address ranges only, never a number or true/false.
+      TRUST_PROXY: ${TRUST_PROXY:-loopback, uniquelocal}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+    ports:
+      # This machine only. A reverse proxy is the way in from outside.
+      - "127.0.0.1:${API_PORT:-4000}:4000"
+    volumes:
+      - azim_uploads:/data/uploads
+
 configs:
   create_test_db:
     content: |
@@ -28,3 +47,4 @@ configs:
 
 volumes:
   azim_pgdata:
+  azim_uploads:

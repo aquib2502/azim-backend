@@ -1,6 +1,9 @@
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
+  // Stated, not left to be guessed from tsconfig.json: the image generates without one, and the
+  // compiled server cannot load ".ts" imports.
+  importFileExtension = "js"
 }
 
 datasource db {
