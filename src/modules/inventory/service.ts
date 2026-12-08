@@ -17,7 +17,7 @@ type Tx = Prisma.TransactionClient;
 
 const variantNotFound = () => new AppError("NOT_FOUND", "Variant not found");
 
-const variantLabel = ({ size, colour }: { size: string | null; colour: { name: string } | null }) =>
+export const variantLabel = ({ size, colour }: { size: string | null; colour: { name: string } | null }) =>
   [size, colour?.name].filter(Boolean).join(" / ");
 
 // Movements
@@ -304,6 +304,26 @@ function stateWhere(state: StockState, fallback: number): Prisma.VariantWhereInp
   };
 }
 
+const inventoryOrder: Prisma.VariantOrderByWithRelationInput[] = [
+  { product: { title: "asc" } },
+  { productId: "asc" },
+  { createdAt: "asc" },
+  { id: "asc" },
+];
+
+/** The variants that stock figures count: tracked and active, of an active product. */
+export const countedVariants = {
+  active: true,
+  product: { active: true, trackStock: true },
+} satisfies Prisma.VariantWhereInput;
+
+/** Every counted variant, in the inventory list's order. */
+export async function listCountedRows(): Promise<InventoryRow[]> {
+  const fallback = await defaultThreshold();
+  const rows = await prisma.variant.findMany({ where: countedVariants, select: rowSelect, orderBy: inventoryOrder });
+  return rows.map((row) => toInventoryRow(row, fallback));
+}
+
 export async function listInventory({
   q,
   categoryId,
@@ -325,7 +345,7 @@ export async function listInventory({
     prisma.variant.findMany({
       where,
       select: rowSelect,
-      orderBy: [{ product: { title: "asc" } }, { productId: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      orderBy: inventoryOrder,
       ...pageArgs(page),
     }),
     prisma.variant.count({ where }),
@@ -349,6 +369,10 @@ export function updateVariant(variantId: string, input: UpdateVariantInput, user
 
 // Ledger
 
+export type LedgerFilters = Omit<LedgerQuery, "page" | "pageSize">;
+
+const newestFirst: Prisma.StockMovementOrderByWithRelationInput[] = [{ createdAt: "desc" }, { id: "desc" }];
+
 /** from and to are whole days, both included. */
 export function ledgerWhere({
   variantId,
@@ -356,7 +380,7 @@ export function ledgerWhere({
   reason,
   from,
   to,
-}: Omit<LedgerQuery, "page" | "pageSize">): Prisma.StockMovementWhereInput {
+}: LedgerFilters): Prisma.StockMovementWhereInput {
   return {
     variantId,
     reason,
@@ -371,10 +395,31 @@ export async function listLedger({ page, pageSize, ...filters }: LedgerQuery): P
     prisma.stockMovement.findMany({
       where,
       select: movementSelect,
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      orderBy: newestFirst,
       ...pageArgs({ page, pageSize }),
     }),
     prisma.stockMovement.count({ where }),
   ]);
   return { items: rows.map(toStockMovement), page, pageSize, total };
+}
+
+const BATCH = 500;
+
+/** Every matching movement, newest first, a batch at a time. */
+export async function* ledgerBatches(filters: LedgerFilters): AsyncGenerator<StockMovement[]> {
+  let after: Prisma.StockMovementWhereInput = {};
+  for (;;) {
+    const rows = await prisma.stockMovement.findMany({
+      where: { AND: [ledgerWhere(filters), after] },
+      select: movementSelect,
+      orderBy: newestFirst,
+      take: BATCH,
+    });
+    if (rows.length) yield rows.map(toStockMovement);
+    if (rows.length < BATCH) return;
+
+    // Continue after the last row, not at an offset: new movements would shift every offset.
+    const { createdAt, id } = rows[rows.length - 1]!;
+    after = { OR: [{ createdAt: { lt: createdAt } }, { createdAt, id: { lt: id } }] };
+  }
 }

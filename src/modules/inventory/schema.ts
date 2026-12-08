@@ -63,7 +63,7 @@ export const inventoryQuerySchema = z.object({
 });
 
 // Years outside these have no use here and the database cannot compare them all.
-const day = z.iso.date().refine((value) => value >= "1000", "Use a date like 2026-01-31");
+export const day = z.iso.date().refine((value) => value >= "1000", "Use a date like 2026-01-31");
 
 export const ledgerQuerySchema = z
   .object({
