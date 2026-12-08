@@ -39,7 +39,7 @@ export const productCardSelect = {
   images: { select: productImageSelect, orderBy: productImageOrder, take: 1 },
   variants: {
     where: { active: true },
-    select: { pricePaise: true, salePricePaise: true, stockOnHand: true },
+    select: { pricePaise: true, salePricePaise: true, stockOnHand: true, lowStockThreshold: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   },
 } satisfies Prisma.ProductSelect;
@@ -58,7 +58,26 @@ export type ProductCard = {
   stock: StockInfo;
 };
 
-/** For a visible product. defaultThreshold is the shop's: variant thresholds do not apply to a whole product. */
+/**
+ * The stock of a whole product, counted against the shop's default threshold. But when any variant is in
+ * stock by its own threshold, so is the product: a total shown beside that variant would give away its
+ * exact quantity.
+ */
+function productStock(
+  trackStock: boolean,
+  variants: ProductCardRow["variants"],
+  defaultThreshold: number,
+): StockInfo {
+  const someInStock = variants.some(
+    ({ stockOnHand, lowStockThreshold }) =>
+      stockStatus(trackStock, stockOnHand, lowStockThreshold ?? defaultThreshold).state === "in_stock",
+  );
+  if (someInStock) return { state: "in_stock", remaining: null };
+  const onHand = variants.reduce((total, variant) => total + variant.stockOnHand, 0);
+  return stockStatus(trackStock, onHand, defaultThreshold);
+}
+
+/** For a visible product. defaultThreshold is the shop's. */
 export function toProductCard(row: ProductCardRow, defaultThreshold: number): ProductCard {
   const { id, title, slug, category, images, variants, trackStock } = row;
   const priced = variants
@@ -68,7 +87,6 @@ export function toProductCard(row: ProductCardRow, defaultThreshold: number): Pr
     })
     .sort((a, b) => a.price - b.price);
   const cheapest = priced[0];
-  const onHand = variants.reduce((total, variant) => total + variant.stockOnHand, 0);
 
   return {
     id,
@@ -79,7 +97,7 @@ export function toProductCard(row: ProductCardRow, defaultThreshold: number): Pr
     pricePaise: cheapest?.pricePaise ?? null,
     salePricePaise: cheapest?.salePricePaise ?? null,
     hasPriceRange: new Set(priced.map((variant) => variant.price)).size > 1,
-    stock: stockStatus(trackStock, onHand, defaultThreshold),
+    stock: productStock(trackStock, variants, defaultThreshold),
   };
 }
 
@@ -96,7 +114,6 @@ export const publicProductSelect = {
       id: true,
       size: true,
       colour: { select: colourSelect },
-      lowStockThreshold: true,
     },
   },
 } satisfies Prisma.ProductSelect;

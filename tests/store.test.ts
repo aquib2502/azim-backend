@@ -147,6 +147,60 @@ describe("what the public may learn", () => {
     });
   });
 
+  // The shop's default threshold is 3. Each variant is given as [its own threshold, units on hand].
+  it.each<[string, [number | null, number][], { state: string; remaining: number | null }]>([
+    ["one variant above its own lower threshold", [[1, 3]], { state: "in_stock", remaining: null }],
+    [
+      "such a variant beside a low one",
+      [
+        [0, 2],
+        [null, 1],
+      ],
+      { state: "in_stock", remaining: null },
+    ],
+    [
+      "such a variant beside a sold-out one",
+      [
+        [1, 2],
+        [null, 0],
+      ],
+      { state: "in_stock", remaining: null },
+    ],
+    [
+      "only low and sold-out variants",
+      [
+        [null, 1],
+        [5, 2],
+        [1, 0],
+      ],
+      { state: "low", remaining: 3 },
+    ],
+    [
+      "low variants that add up to more than the default",
+      [
+        [null, 2],
+        [null, 2],
+      ],
+      { state: "in_stock", remaining: null },
+    ],
+    [
+      "nothing left",
+      [
+        [1, 0],
+        [null, 0],
+      ],
+      { state: "sold_out", remaining: null },
+    ],
+  ])("gives no quantity away through the product: %s", async (_name, variants, expected) => {
+    const product = await makeProduct({
+      variants: variants.map(([lowStockThreshold], i) => variantInput({ size: `s${i}`, lowStockThreshold })),
+    });
+    await stock(product.id, ...variants.map(([, onHand]) => onHand));
+
+    expect((await ok("/products")).items[0].stock).toEqual(expected);
+    expect((await ok(`/products/${product.slug}`)).stock).toEqual(expected);
+  });
+
   it("says only in_stock above the threshold, and counts what is left below it", async () => {
     const product = await makeProduct({
       variants: [variantInput({ size: "S" }), variantInput({ size: "M", lowStockThreshold: 10 })],

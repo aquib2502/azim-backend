@@ -130,8 +130,10 @@ type Cart = { lines: CartLine[] };
 ```
 
 **Stock state:** tracking off → `untracked`; 0 → `sold_out`; `1..threshold` → `low`; above → `in_stock`.
-Product level: tracking off → `untracked`; all active variants 0 → `sold_out`; total across active
-variants `<= default threshold` → `low`; else `in_stock`.
+Product level: tracking off → `untracked`; all active variants 0 → `sold_out`; any active variant
+`in_stock` under its own threshold (else the default) → `in_stock`; total across active variants
+`<= default threshold` → `low` (`remaining` is that total); else `in_stock`. So the product never gives
+away a quantity above a variant's threshold.
 
 **Effective price:** `salePricePaise ?? pricePaise`.
 
