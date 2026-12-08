@@ -3,6 +3,8 @@ import argon2 from "argon2";
 import request from "supertest";
 import { createApp } from "../src/app.js";
 import { prisma } from "../src/lib/prisma.js";
+import type { ProductInput } from "../src/modules/catalog/schema.js";
+import { createProduct, type Product } from "../src/modules/catalog/service.js";
 
 export const PASSWORD = "correct horse battery";
 
@@ -35,4 +37,41 @@ export async function adminAgent() {
     put: (url: string) => agent.put(url).set("x-csrf-token", csrfToken),
     delete: (url: string) => agent.delete(url).set("x-csrf-token", csrfToken),
   };
+}
+
+export function createCategory(name = "Books") {
+  return prisma.category.create({ data: { name, shortName: name, slug: `category-${randomUUID()}` } });
+}
+
+export const variantInput = (
+  overrides: Partial<ProductInput["variants"][number]> = {},
+): ProductInput["variants"][number] => ({
+  size: null,
+  colourId: null,
+  pricePaise: 10000,
+  salePricePaise: null,
+  lowStockThreshold: null,
+  active: true,
+  ...overrides,
+});
+
+export const productInput = (categoryId: string, overrides: Partial<ProductInput> = {}): ProductInput => ({
+  title: "Namaz Guide",
+  description: "",
+  categoryId,
+  active: true,
+  featured: false,
+  tags: [],
+  needs: [],
+  audiences: [],
+  purposes: [],
+  images: [],
+  variants: [variantInput()],
+  ...overrides,
+});
+
+/** A product with one variant, in a new category unless categoryId is given. */
+export async function makeProduct(overrides: Partial<ProductInput> = {}): Promise<Product> {
+  const categoryId = overrides.categoryId ?? (await createCategory()).id;
+  return createProduct(productInput(categoryId, overrides), null);
 }
