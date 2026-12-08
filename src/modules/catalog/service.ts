@@ -5,6 +5,7 @@ import { AppError } from "../../lib/errors.js";
 import { pageArgs, type Paged } from "../../lib/pagination.js";
 import { prisma } from "../../lib/prisma.js";
 import { freeSlug, slugify } from "../../lib/slug.js";
+import { likeLiteral } from "../../lib/strings.js";
 import { mediaSelect } from "../media/service.js";
 import type {
   CreateCategoryInput,
@@ -213,8 +214,7 @@ const productNotFound = () => new AppError("NOT_FOUND", "Product not found");
 export async function listProducts({ q, categoryId, active, ...page }: ProductQuery): Promise<Paged<Product>> {
   const where: Prisma.ProductWhereInput = { categoryId, active };
   if (q) {
-    // Prisma passes LIKE wildcards through; the search means them literally.
-    const match = { contains: q.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" } as const;
+    const match = { contains: likeLiteral(q), mode: "insensitive" } as const;
     where.OR = [{ title: match }, { variants: { some: { sku: match } } }];
   }
 
@@ -298,6 +298,9 @@ async function writeVariants(
   const before = new Map(existing.map((variant) => [variant.id, variant]));
   const relabelled: string[] = [];
   // Unique indexes are checked row by row, so variants that trade sizes, colours or SKUs step aside first.
+  // This placeholder update must keep touching uniquely indexed columns (size, sku): only that makes
+  // PostgreSQL lock the row FOR UPDATE, which holds off a new stock movement. The relabel rule below
+  // depends on that lock.
   for (const { id, size, colourId, sku } of variants) {
     const old = id === undefined ? undefined : before.get(id);
     if (!old) continue;
@@ -336,8 +339,13 @@ async function writeImages(tx: Tx, productId: string, images: ProductInput["imag
   });
 }
 
-/** Product.minPricePaise: the lowest effective price of an active variant, or null if none has one. */
+/**
+ * Product.minPricePaise: the lowest effective price of an active variant, or null if none has one.
+ * Locks the product first, so prices are read only after another writer of the product has finished.
+ * A caller that also writes a variant must lock the product before it does (product, then variant).
+ */
 export async function recomputeMinPrice(tx: Prisma.TransactionClient, productId: string): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "Product" WHERE id = ${productId} FOR NO KEY UPDATE`;
   const variants = await tx.variant.findMany({
     where: { productId, active: true },
     select: { pricePaise: true, salePricePaise: true },

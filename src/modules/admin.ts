@@ -3,6 +3,7 @@ import { requireAdmin } from "../middleware/auth.js";
 import { requireCsrf } from "../middleware/csrf.js";
 import { loginRoutes, sessionRoutes } from "./auth/routes.js";
 import { categoryRoutes, colourRoutes, productRoutes } from "./catalog/routes.js";
+import { inventoryRoutes, ledgerRoutes, trackingRoutes } from "./inventory/routes.js";
 import { mediaRoutes } from "./media/routes.js";
 import { userRoutes } from "./users/routes.js";
 
@@ -21,6 +22,9 @@ export function adminRoutes(): Router {
   router.use("/categories", categoryRoutes);
   router.use("/colours", colourRoutes);
   router.use("/products", productRoutes);
+  router.use("/products", trackingRoutes);
+  router.use("/inventory", inventoryRoutes);
+  router.use("/ledger", ledgerRoutes);
   router.use("/media", mediaRoutes);
   return router;
 }

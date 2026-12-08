@@ -4,7 +4,7 @@ import { pageQuery } from "../../lib/pagination.js";
 import { id, text } from "../../lib/strings.js";
 
 /** The largest value of a PostgreSQL integer column. */
-const MAX_INT = 2_147_483_647;
+export const MAX_INT = 2_147_483_647;
 
 const required = (max: number) => text.trim().min(1, "Required").max(max);
 const slug = text.max(100).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lower-case letters, digits and single hyphens");

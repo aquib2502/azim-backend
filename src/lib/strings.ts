@@ -6,3 +6,6 @@ export const text = z.string().refine((value) => !value.includes("\u0000"), "Mus
 export const id = text.min(1).max(100);
 
 export const idParamsSchema = z.object({ id });
+
+/** For Prisma's contains: it passes LIKE wildcards through, and a search means them literally. */
+export const likeLiteral = (value: string) => value.replace(/[\\%_]/g, "\\$&");
