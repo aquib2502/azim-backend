@@ -1,0 +1,28 @@
+# The only way into the shop from outside. Used by docker-compose.prod.yml.
+{
+	# HTTP/3 would need UDP published as well.
+	servers {
+		protocols h1 h2
+	}
+}
+
+(app) {
+	encode zstd gzip
+	reverse_proxy {args[0]} {
+		# Replaced, never added to: the rate limits count by it, and the apps behind pass it on.
+		header_up X-Forwarded-For {remote_host}
+		# Only the store's own server sends this, from inside.
+		header_up -X-Internal-Key
+		transport http {
+			keepalive 30s
+		}
+	}
+}
+
+{$SITE_URL} {
+	import app store:3000
+}
+
+{$ADMIN_URL} {
+	import app admin:3001
+}

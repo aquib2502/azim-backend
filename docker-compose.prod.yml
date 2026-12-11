@@ -1,0 +1,100 @@
+# The whole shop on one server. Guide: docs/deployment.md
+# Needs azim-store and azim-admin checked out beside this folder, and a .env made from
+# .env.production.example (it sets COMPOSE_FILE, so plain `docker compose` then uses this file).
+#
+# Only `proxy` is reachable from outside. Never add `ports:` to the other services: whoever reaches
+# them directly can claim any client address and dodge the login and store rate limits.
+#
+# Fixed, because volume names start with it. Different from the development project (azim-backend).
+name: azim-shop
+
+services:
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      store:
+        condition: service_healthy
+      admin:
+        condition: service_healthy
+    environment:
+      SITE_URL: ${SITE_URL:?Set SITE_URL in .env, for example https://www.example.com}
+      ADMIN_URL: ${ADMIN_URL:?Set ADMIN_URL in .env, for example https://admin.example.com}
+    ports:
+      # Port 80 gets certificates and sends browsers on to HTTPS. HTTPS_PORT must be the port in SITE_URL.
+      - "${BIND_ADDRESS:-0.0.0.0}:${HTTP_PORT:-80}:80"
+      - "${BIND_ADDRESS:-0.0.0.0}:${HTTPS_PORT:-443}:${HTTPS_PORT:-443}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates. Losing them is harmless once, but getting new ones is rate limited.
+      - azim_caddy_data:/data
+
+  store:
+    build:
+      context: ../azim-store
+      args:
+        # Written into the build, and read again when it runs.
+        API_URL: http://api:4000
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_URL: http://api:4000
+      # Canonical links, the sitemap and the links in customers' WhatsApp messages.
+      SITE_URL: ${SITE_URL:?Set SITE_URL in .env, for example https://www.example.com}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env, 32 characters or more}
+      # Longer than the proxy keeps a connection, so a request never meets one being closed.
+      KEEP_ALIVE_TIMEOUT: "65000"
+
+  admin:
+    build:
+      context: ../azim-admin
+      args:
+        API_URL: http://api:4000
+        # "View store". Written into the build: build again after changing SITE_URL.
+        NEXT_PUBLIC_STORE_URL: ${SITE_URL:?Set SITE_URL in .env, for example https://www.example.com}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_URL: http://api:4000
+      KEEP_ALIVE_TIMEOUT: "65000"
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://azim:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/azim
+      # The two public origins. The API refuses to start if either has a path or a trailing slash.
+      ALLOWED_ORIGINS: ${SITE_URL:?Set SITE_URL in .env},${ADMIN_URL:?Set ADMIN_URL in .env}
+      # The private network between these containers. Names or address ranges only.
+      TRUST_PROXY: loopback, uniquelocal
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env, 32 characters or more}
+    volumes:
+      - azim_uploads:/data/uploads
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: azim
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: azim
+    volumes:
+      - azim_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, so the temporary server that runs while the database is created does not count.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "azim", "-d", "azim"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  azim_pgdata:
+  azim_uploads:
+  azim_caddy_data:

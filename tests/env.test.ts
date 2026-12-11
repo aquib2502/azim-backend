@@ -39,6 +39,14 @@ describe("env", () => {
     );
   });
 
+  it("takes proxy names and address ranges in TRUST_PROXY, never a hop count or true", () => {
+    const list = "loopback, linklocal, uniquelocal, 10.0.0.1, 172.16.0.0/12, ::1, fd00::/8";
+    expect(parseEnv({ ...valid, TRUST_PROXY: list }).TRUST_PROXY).toBe(list);
+    for (const value of ["1", "true", "false", "*", "proxy", "10.0.0.0/33", "loopback,"]) {
+      expect(() => parseEnv({ ...valid, TRUST_PROXY: value }), value).toThrow(/TRUST_PROXY/);
+    }
+  });
+
   it("does not repeat secret values in the message", () => {
     expect(() => parseEnv({ ...valid, DATABASE_URL: "mysql://u:hunter2@host/db" })).toThrow(
       expect.objectContaining({ message: expect.not.stringContaining("hunter2") }),

@@ -6,6 +6,10 @@ The API for the shop's catalogue, inventory and content: Express 5, PostgreSQL 1
 > `docker volume rm` and `docker volume prune` can do the same. To stop the containers and keep the
 > data, use `docker compose down` or `docker compose stop`.
 
+**For a real server** (HTTPS, store, admin and API together) follow
+[docs/deployment.md](docs/deployment.md), which uses `docker-compose.prod.yml`. What follows here is
+the API and database alone, for development.
+
 ## Run it with Docker
 
 Needs Docker Engine 25 or later with Compose 2.23.1 or later.
@@ -57,7 +61,7 @@ database container and wipe the database named in `TEST_DATABASE_URL`.
 |---|---|---|---|
 | `POSTGRES_PASSWORD` | required | database only | Password of the database user `azim` |
 | `ALLOWED_ORIGINS` | required | required | Store and admin origins, comma separated, no trailing slash |
-| `TRUST_PROXY` | optional | optional | Proxies believed about the client's address. Default `loopback, uniquelocal`. Use names or address ranges, never a number or `true` |
+| `TRUST_PROXY` | optional | optional | Proxies believed about the client's address. Default `loopback, uniquelocal`. Names or address ranges only: the API refuses to start with a number or `true` |
 | `INTERNAL_API_KEY` | optional | optional | 32 characters or more. The store's server sends it as `x-internal-key` to skip the store rate limit. Never give it to a browser |
 | `API_PORT`, `DB_PORT` | optional | not used | Ports on this machine. Defaults 4000 and 5433 |
 | `DATABASE_URL` | set by Compose | required | PostgreSQL connection |

@@ -2,3 +2,5 @@
 prisma/migrations/** text eol=lf
 # Shell scripts with Windows line endings do not run.
 *.sh text eol=lf
+# Mounted into a Linux container as it is.
+deploy/Caddyfile text eol=lf
