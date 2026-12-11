@@ -8,6 +8,16 @@
 
 (app) {
 	encode zstd gzip
+	header {
+		# HTTPS only, for a year. Not includeSubDomains: other names on the domain may not have it.
+		Strict-Transport-Security "max-age=31536000"
+		# Uploaded images are served with their real type, so this does not stop them showing.
+		X-Content-Type-Options "nosniff"
+		# No other site may show the shop or the admin in a frame.
+		X-Frame-Options "SAMEORIGIN"
+		# Applied last, so these replace what an app sends instead of being doubled.
+		defer
+	}
 	reverse_proxy {args[0]} {
 		# Replaced, never added to: the rate limits count by it, and the apps behind pass it on.
 		header_up X-Forwarded-For {remote_host}

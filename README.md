@@ -137,5 +137,9 @@ To try a backup without touching the live data, restore it into a separate Compo
 
 ```sh
 COMPOSE_PROJECT_NAME=azim_restore_test API_PORT=4100 DB_PORT=5533 scripts/restore.sh --yes <dir>
-docker compose -p azim_restore_test down -v    # removes that test copy only: check the -p name
+docker compose -p azim_restore_test down --rmi local
+docker volume rm azim_restore_test_azim_pgdata azim_restore_test_azim_uploads
 ```
+
+The last two lines remove the test copy. Do not add `-v` to `down`: with `-p` missing or mistyped it
+would delete the real data.

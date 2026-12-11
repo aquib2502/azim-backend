@@ -8,8 +8,16 @@
 # Fixed, because volume names start with it. Different from the development project (azim-backend).
 name: azim-shop
 
+# Docker keeps container logs for ever unless told otherwise, and they would fill the disk.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   proxy:
+    logging: *logging
     image: caddy:2
     restart: unless-stopped
     depends_on:
@@ -30,6 +38,7 @@ services:
       - azim_caddy_data:/data
 
   store:
+    logging: *logging
     build:
       context: ../azim-store
       args:
@@ -48,6 +57,7 @@ services:
       KEEP_ALIVE_TIMEOUT: "65000"
 
   admin:
+    logging: *logging
     build:
       context: ../azim-admin
       args:
@@ -63,6 +73,7 @@ services:
       KEEP_ALIVE_TIMEOUT: "65000"
 
   api:
+    logging: *logging
     build: .
     restart: unless-stopped
     depends_on:
@@ -79,6 +90,7 @@ services:
       - azim_uploads:/data/uploads
 
   db:
+    logging: *logging
     image: postgres:17
     restart: unless-stopped
     environment:

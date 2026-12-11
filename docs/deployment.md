@@ -58,6 +58,10 @@ Check out the same release in all three.
 
 ## 5. Environment
 
+> **Warning: `cp .env.production.example .env` replaces an existing `.env` without asking**, and the
+> database password and key in it are lost. Do this on a new server only; if `.env` is already there,
+> edit it instead.
+
 ```sh
 cd /srv/azim/azim-backend
 cp .env.production.example .env
@@ -92,8 +96,32 @@ docker compose up -d --wait
 The database is created and the migrations are applied when the API starts. To check them:
 `docker compose exec api npx prisma migrate status`.
 
-Import the old storefront's categories, products, pictures and home page (once; running it again
-does nothing):
+**Already have data in the development setup?** Bring it across **instead of seeding**. On the
+development computer, in `azim-backend`, in a bash shell (Git Bash on Windows):
+
+```sh
+docker compose up -d --wait db
+bash scripts/backup.sh backups/to-server
+ssh user@server mkdir -p /srv/azim/azim-backend/backups
+scp -r backups/to-server user@server:/srv/azim/azim-backend/backups/
+```
+
+Then on the server:
+
+```sh
+bash scripts/restore.sh --yes backups/to-server
+```
+
+The backup takes the pictures from the `api` container. Pictures uploaded while running `npm run dev`
+are in the `uploads/` folder instead: before backing up, copy them in with
+`docker compose create --no-recreate api` and then
+`MSYS_NO_PATHCONV=1 docker compose cp uploads/. api:/data/uploads/`.
+
+The admin accounts and their passwords come across too. Skip the seed, create an account only if you
+need another, and go on to the checks below.
+
+**Starting fresh?** Import the old storefront's categories, products, pictures and home page (once;
+running it again does nothing):
 
 ```sh
 docker compose exec api npm run seed
@@ -147,12 +175,45 @@ shop keeps running. Make one every night with `crontab -e`:
 30 2 * * * cd /srv/azim/azim-backend && mkdir -p backups && bash scripts/backup.sh backups/$(date +\%F) >> backups/backup.log 2>&1
 ```
 
-- **Copy the backups off the server** (`scp`, `rsync` or your provider's storage). A backup on the
-  same machine is lost with it.
 - They hold password hashes: keep them private.
-- Delete old ones yourself, keeping for example 14 daily and a few monthly.
 - Back up `.env` separately; it is not included.
 - Do not delete images in the admin while a backup runs.
+
+### Check that it worked
+
+Look the morning after you set it up, and then now and then:
+
+```sh
+tail -n 3 backups/backup.log     # the last line is "Backup written to ..." with last night's date
+ls -lh backups/$(date +%F)       # db.dump and uploads.tar (the folder appears at 02:30)
+```
+
+If the last line is something else, or the two files are not there, that night has no backup; the log
+says why.
+
+### Space and old backups
+
+Every backup is a full copy of the database and of all the images, so 14 of them take about 14 times
+the space of one. Nothing removes them, and a full disk stops the shop.
+
+```sh
+du -sh backups/*                 # what each one takes
+df -h .                          # what is left on the disk
+rm -r backups/2026-11-01         # removes one old backup; name the folder in full
+```
+
+Keep for example the last 14 days and one a month.
+
+### Copy them off the server
+
+**A backup on the same machine is lost with it.** Fetch them regularly, from your own computer, as
+the user that makes them (nobody else can read them):
+
+```sh
+scp -r user@server:/srv/azim/azim-backend/backups/2026-12-08 .
+```
+
+`rsync` or your provider's storage do the same automatically.
 
 ### Restore
 
@@ -172,8 +233,18 @@ Try a backup now and then, in a separate copy that leaves the live data alone:
 ```sh
 COMPOSE_PROJECT_NAME=azim_restore_test bash scripts/restore.sh --yes backups/2026-12-08
 COMPOSE_PROJECT_NAME=azim_restore_test docker compose exec db psql -U azim -c 'SELECT count(*) FROM "Product"'
-docker compose -p azim_restore_test down -v    # removes that test copy ONLY: check the -p name
 ```
+
+Then remove the test copy: its containers and image, and then its two volumes, by their full names.
+
+```sh
+docker compose -p azim_restore_test down --rmi local
+docker volume rm azim_restore_test_azim_pgdata azim_restore_test_azim_uploads
+```
+
+Do not add `-v` to `down`: if `-p azim_restore_test` were missing or mistyped, it would delete the
+live shop's data. Without `-v` that mistake only stops the shop and removes its images (build them
+again as in [First run](#6-first-run), then `docker compose up -d --wait`).
 
 ## 9. When something is wrong
 
