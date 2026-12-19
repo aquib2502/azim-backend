@@ -226,6 +226,7 @@ type StockInput = {
 type Dashboard = {
   activeProducts: number; activeVariants: number; unitsInStock: number;
   stockValuePaise: number; unpricedUnits: number;
+  trackedCount: number;   // active variants whose stock is counted
   low: InventoryRow[]; soldOut: InventoryRow[]; // max 10 each
   lowCount: number; soldOutCount: number; recent: StockMovement[]; // 10
 };

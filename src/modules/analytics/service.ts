@@ -18,6 +18,9 @@ const NOT_MOVED = 20;
 export type Dashboard = {
   activeProducts: number;
   activeVariants: number;
+  trackedCount: number;
+  /** Every category with something on sale: its items, and the pieces counted among them. */
+  byCategory: { categoryName: string; items: number; pieces: number }[];
   unitsInStock: number;
   stockValuePaise: number;
   unpricedUnits: number;
@@ -33,9 +36,12 @@ export type Dashboard = {
  * stock figures and lists take only the tracked ones. recent is the ledger as it is.
  */
 export async function getDashboard(): Promise<Dashboard> {
-  const [activeProducts, activeVariants, rows, recent] = await Promise.all([
+  const [activeProducts, onSale, rows, recent] = await Promise.all([
     prisma.product.count({ where: { active: true, variants: { some: { active: true } } } }),
-    prisma.variant.count({ where: { active: true, product: { active: true } } }),
+    prisma.variant.findMany({
+      where: { active: true, product: { active: true } },
+      select: { product: { select: { category: { select: { name: true } } } } },
+    }),
     listCountedRows(),
     listLedger({ page: 1, pageSize: LIST }),
   ]);
@@ -54,9 +60,20 @@ export async function getDashboard(): Promise<Dashboard> {
   const low = rows.filter((row) => row.state === "low").sort((a, b) => a.stockOnHand - b.stockOnHand);
   const soldOut = rows.filter((row) => row.state === "sold_out");
 
+  const categories = new Map<string, { categoryName: string; items: number; pieces: number }>();
+  for (const { product } of onSale) {
+    const categoryName = product.category.name;
+    const entry = categories.get(categoryName) ?? { categoryName, items: 0, pieces: 0 };
+    entry.items += 1;
+    categories.set(categoryName, entry);
+  }
+  for (const { categoryName, stockOnHand } of rows) categories.get(categoryName)!.pieces += stockOnHand;
+
   return {
     activeProducts,
-    activeVariants,
+    activeVariants: onSale.length,
+    byCategory: [...categories.values()].sort((a, b) => b.items - a.items || a.categoryName.localeCompare(b.categoryName)),
+    trackedCount: rows.length,
     unitsInStock,
     stockValuePaise,
     unpricedUnits,

@@ -69,6 +69,8 @@ describe("dashboard", () => {
     expect(res.body).toEqual({
       activeProducts: 0,
       activeVariants: 0,
+      trackedCount: 0,
+      byCategory: [],
       unitsInStock: 0,
       stockValuePaise: 0,
       unpricedUnits: 0,
@@ -132,6 +134,7 @@ describe("dashboard", () => {
     await mixedShop();
     const dashboard = await getDashboard();
     expect(dashboard).toMatchObject({
+      trackedCount: 2,
       unitsInStock: 2,
       stockValuePaise: 20000,
       unpricedUnits: 0,
