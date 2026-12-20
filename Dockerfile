@@ -27,7 +27,7 @@ COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/dist dist
 COPY --from=build /app/src src
 COPY prisma prisma
-COPY scripts/create-admin.ts scripts/seed.ts scripts/
+COPY scripts/create-admin.ts scripts/seed.ts scripts/import-catalog.ts scripts/
 # A new volume mounted here takes this owner.
 RUN mkdir -p /data/uploads && chown node:node /data/uploads
 USER node

@@ -12,6 +12,7 @@
     "start": "node dist/server.js",
     "admin:create": "tsx scripts/create-admin.ts",
     "seed": "tsx scripts/seed.ts",
+    "catalog:import": "tsx scripts/import-catalog.ts",
     "test": "vitest run",
     "typecheck": "tsc",
     "lint": "eslint .",

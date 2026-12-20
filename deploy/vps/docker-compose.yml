@@ -1,0 +1,140 @@
+# All Islamic Products on the shared VPS, as its own Compose project, separate from
+# ~/app/stack/docker-compose.yml. Nothing here publishes a port: the server's Nginx Proxy Manager
+# reaches azim-store, azim-admin and azim-api by name over the stack_nginx_proxy network.
+#
+# Layout on the server: ~/app/stack/azim/{azim-backend,azim-store,azim-admin}, and a .env beside this
+# file (see env.example). Deploy with deploy.sh. Guide: README.md.
+#
+# Never run `down -v`: it deletes the database and every picture.
+
+# Fixed, because the volume names start with it.
+name: azim-shop
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 200
+
+services:
+  azim-db:
+    <<: *common
+    image: postgres:17-alpine
+    container_name: azim-db
+    # A small shop: modest caches and few connections, so it stays well inside its limit.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=96MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=48MB
+      - -c
+      - max_connections=40
+      - -c
+      - max_wal_size=256MB
+      - -c
+      - min_wal_size=80MB
+      - -c
+      - log_min_duration_statement=1000
+    environment:
+      POSTGRES_USER: azim
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: azim
+    volumes:
+      - azim_pgdata:/var/lib/postgresql/data
+    mem_limit: 384m
+    cpus: "0.5"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "azim", "-d", "azim"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+      start_interval: 2s
+
+  azim-api:
+    <<: *common
+    build: ../..
+    image: azim-api
+    container_name: azim-api
+    depends_on:
+      azim-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://azim:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@azim-db:5432/azim
+      ALLOWED_ORIGINS: ${SITE_URL:?Set SITE_URL in .env},${ADMIN_URL:?Set ADMIN_URL in .env}
+      TRUST_PROXY: loopback, uniquelocal
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env, 32 characters or more}
+      NODE_OPTIONS: --max-old-space-size=256
+    volumes:
+      - azim_uploads:/data/uploads
+    mem_limit: 384m
+    cpus: "0.75"
+    networks:
+      - default
+      - proxy
+
+  azim-store:
+    <<: *common
+    build:
+      context: ../../../azim-store
+      args:
+        API_URL: http://azim-api:4000
+    image: azim-store
+    container_name: azim-store
+    depends_on:
+      azim-api:
+        condition: service_healthy
+    environment:
+      API_URL: http://azim-api:4000
+      SITE_URL: ${SITE_URL:?Set SITE_URL in .env}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env, 32 characters or more}
+      # Longer than the proxy keeps a connection, so a request never meets one being closed.
+      KEEP_ALIVE_TIMEOUT: "65000"
+      NODE_OPTIONS: --max-old-space-size=288
+    mem_limit: 400m
+    cpus: "0.75"
+    networks:
+      - default
+      - proxy
+
+  azim-admin:
+    <<: *common
+    build:
+      context: ../../../azim-admin
+      args:
+        API_URL: http://azim-api:4000
+        # "View store". Written into the build: build again after changing SITE_URL.
+        NEXT_PUBLIC_STORE_URL: ${SITE_URL:?Set SITE_URL in .env}
+    image: azim-admin
+    container_name: azim-admin
+    depends_on:
+      azim-api:
+        condition: service_healthy
+    environment:
+      API_URL: http://azim-api:4000
+      KEEP_ALIVE_TIMEOUT: "65000"
+      NODE_OPTIONS: --max-old-space-size=192
+    mem_limit: 300m
+    cpus: "0.5"
+    networks:
+      - default
+      - proxy
+
+networks:
+  proxy:
+    external: true
+    name: stack_nginx_proxy
+
+volumes:
+  azim_pgdata:
+  azim_uploads:
