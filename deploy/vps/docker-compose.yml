@@ -75,9 +75,12 @@ services:
       TRUST_PROXY: loopback, uniquelocal
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env, 32 characters or more}
       NODE_OPTIONS: --max-old-space-size=256
+      # Picture processing otherwise keeps freed memory in many pools and grows until it is killed.
+      MALLOC_ARENA_MAX: "2"
     volumes:
       - azim_uploads:/data/uploads
-    mem_limit: 384m
+    # Room to turn a large phone photo into WebP.
+    mem_limit: 512m
     cpus: "0.75"
     networks:
       - default
